@@ -144,7 +144,7 @@ func New(roots []string, empty string, store *progress.Store, host Host) *App {
 		back: button{label: "Back"}, thumbs: button{label: "Thumbnails"}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Dismiss"},
 		previous: button{label: "Previous"}, next: button{label: "Next"}, nextIssue: button{primary: true},
-		open: button{label: "Open…"}, menu: button{icon: gear},
+		open: button{label: "Open…"}, menu: button{icon: bars},
 		resume: grid{tiles: true},
 	}
 	a.Configure(settings.Settings{}, Schemes{}, nil)
@@ -309,6 +309,10 @@ func (a *App) Layout(gtx layout.Context) {
 	case viewReader:
 		a.layoutReader(gtx)
 		a.saveProgress(gtx.Now, false)
+	}
+	if a.menu.clicked { // It is on every page.
+		a.menu.clicked = false
+		a.openPanel(settingsPanel)
 	}
 	a.cache.EndFrame()
 }

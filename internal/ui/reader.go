@@ -244,7 +244,7 @@ func (a *App) layoutReading(gtx layout.Context) {
 		a.fit.label = r.fit.String()
 		buttons = append(buttons, &a.fit)
 	}
-	dims := a.header(bar, b.Info().Name(), status, append(buttons, &a.thumbs), beside)
+	dims := a.header(bar, b.Info().Name(), status, append(buttons, &a.thumbs), append(beside, &a.menu))
 	call := macro.Stop()
 	top := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &r.topTag) // Keep clicks from reaching the page.

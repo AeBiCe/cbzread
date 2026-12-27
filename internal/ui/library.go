@@ -259,8 +259,6 @@ func (a *App) libraryStatus(gtx layout.Context, status string, typing, pin bool)
 		a.showProblems()
 	case pick && a.open.clicked:
 		a.pickFile()
-	case a.menu.clicked:
-		a.openPanel(settingsPanel)
 	}
 	return dims
 }

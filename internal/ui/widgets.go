@@ -80,9 +80,9 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	call := macro.Stop()
 	if b.icon != nil {
 		// It is as high as with a label.
-		dims.Size.X = gtx.Dp(44)
+		dims.Size.X = gtx.Dp(40)
 		macro := op.Record(gtx.Ops)
-		b.icon(gtx, center(image.Pt(gtx.Dp(20), gtx.Dp(20)), image.Rectangle{Max: dims.Size}), colText)
+		b.icon(gtx, center(image.Pt(gtx.Dp(16), gtx.Dp(16)), image.Rectangle{Max: dims.Size}), colText)
 		call = macro.Stop()
 	}
 	defer corners(gtx, image.Rectangle{Max: dims.Size}, 6).Push(gtx.Ops).Pop()
@@ -142,7 +142,7 @@ func (a *App) header(gtx layout.Context, title, status string, left, right []*bu
 func (a *App) withHeader(gtx layout.Context, title, status string, buttons []*button, body func(gtx layout.Context)) {
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.header(gtx, title, status, buttons, nil)
+			return a.header(gtx, title, status, buttons, []*button{&a.menu})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			body(gtx)

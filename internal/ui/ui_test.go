@@ -838,7 +838,7 @@ func TestNextIssue(t *testing.T) {
 	number("Enter does nothing before the end", "1")
 	d.press(key.NameEnd)
 	d.shot("next-issue")
-	d.click(1060, 26)
+	d.click(1010, 26)
 	number("Next in the bar", "2")
 	d.shot("bar-both")
 	d.press("N")

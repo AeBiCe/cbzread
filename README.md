@@ -15,7 +15,7 @@ Without arguments it shows the folders listed in `~/.config/cbzread/config.json`
 
     {"folders": ["~/Comics"]}
 
-Press `H` for all keys and `,` for the settings.
+Press `H` for all keys, and `,` or the button at the top right for the settings.
 
 ## Settings
 
