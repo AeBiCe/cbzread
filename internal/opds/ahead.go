@@ -31,6 +31,9 @@ func (c *Client) FetchAhead(ctx context.Context, address string) *Ahead {
 	return a
 }
 
+// Started returns when the feed was asked for.
+func (a *Ahead) Started() time.Time { return a.start }
+
 // Drop stops fetching.
 func (a *Ahead) Drop() { a.cancel() }
 

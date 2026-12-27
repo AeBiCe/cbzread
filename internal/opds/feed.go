@@ -46,6 +46,17 @@ func (e Entry) IsSeries() bool {
 	return err == nil && path.Base(path.Dir(u.Path)) == "series"
 }
 
+// IsUnfinished guesses from the address whether the feed has what the user is
+// in the middle of. Kavita calls it on-deck; Komga has that and keep-reading.
+func (e Entry) IsUnfinished() bool {
+	u, err := url.Parse(e.Feed)
+	if err != nil {
+		return false
+	}
+	name := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(path.Base(u.Path)))
+	return slices.Contains([]string{"ondeck", "keepreading", "continuereading", "currentlyreading", "inprogress"}, name)
+}
+
 // These stand for the placeholders of a template while it is handled as a URL,
 // where braces are not allowed.
 const (
@@ -250,8 +261,8 @@ func (x xmlEntry) entry(base *url.URL) Entry {
 // one. Kavita counts from zero, and gives the number of pages when finished.
 func (e *Entry) setLastRead(n int) {
 	e.Finished = n >= e.Pages
-	if !isKavita(e.Stream) {
-		n--
+	if !isKavita(e.Stream) || n == 0 {
+		n-- // Kavita has nothing but zero for comics that are unread.
 	}
 	e.Page = min(max(n, -1), e.Pages-1)
 }

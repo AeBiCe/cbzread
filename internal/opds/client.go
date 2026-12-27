@@ -54,6 +54,8 @@ type Client struct {
 	idle   chan struct{} // closed when saving ends
 	// SaveFailed is called when progress could not be saved.
 	SaveFailed func(error)
+	// Saved is called after each attempt to save progress.
+	Saved func()
 }
 
 // New returns a client for the catalog at address. Plain HTTP would show the
@@ -73,7 +75,7 @@ func New(address string, allowHTTP bool) (*Client, error) {
 	default:
 		return nil, errors.New("the server's address must start with https://")
 	}
-	c := &Client{user: u.User, pages: make(chan struct{}, maxTransfers), covers: make(chan struct{}, maxTransfers), SaveFailed: func(error) {}}
+	c := &Client{user: u.User, pages: make(chan struct{}, maxTransfers), covers: make(chan struct{}, maxTransfers), SaveFailed: func(error) {}, Saved: func() {}}
 	u.User, u.Fragment = nil, ""
 	c.root = u
 	c.http = &http.Client{
@@ -97,6 +99,13 @@ func New(address string, allowHTTP bool) (*Client, error) {
 		},
 	}
 	return c, nil
+}
+
+// Waiting returns for how many comics progress is still to be saved.
+func (c *Client) Waiting() int {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	return len(c.saves)
 }
 
 // Close waits until progress is saved, but no longer than the given time.
@@ -274,6 +283,7 @@ func (c *Client) saveAll() {
 			tries = 0
 			c.SaveFailed(err)
 		}
+		c.Saved()
 	}
 }
 
