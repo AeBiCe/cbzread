@@ -1,4 +1,4 @@
-{ lib, buildGoModule, pkg-config, wayland, libxkbcommon, libGL, patchelf }:
+{ lib, buildGoModule, pkg-config, wayland, libxkbcommon, libGL, patchelf, imagemagick }:
 
 buildGoModule {
   pname = "cbzread";
@@ -10,6 +10,8 @@ buildGoModule {
       ./go.mod
       ./go.sum
       ./internal
+      ./logo.png
+      ./cbzread.desktop
       ./main.go
       ./parent.go
       ./reader.go
@@ -23,8 +25,17 @@ buildGoModule {
   tags = [ "nox11" "novulkan" ];
   ldflags = [ "-s" "-w" ];
 
-  nativeBuildInputs = [ pkg-config patchelf ];
+  nativeBuildInputs = [ pkg-config patchelf imagemagick ];
   buildInputs = [ wayland libxkbcommon libGL ];
+
+  postInstall = ''
+    install -Dm644 cbzread.desktop -t $out/share/applications
+    for size in 48 64 128 256 512; do
+      icons=$out/share/icons/hicolor/''${size}x$size/apps
+      mkdir -p $icons
+      magick logo.png -resize ''${size}x$size -strip $icons/cbzread.png
+    done
+  '';
 
   # The OpenGL library is opened at run time, so the linker cannot see it.
   postFixup = ''

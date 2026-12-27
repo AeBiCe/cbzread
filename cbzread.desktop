@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=cbzread
+GenericName=Comic Reader
+Comment=Read comics from your computer or a server
+Exec=cbzread %f
+Icon=cbzread
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=comic;manga;cbz;opds;kavita;
+MimeType=application/vnd.comicbook+zip;application/x-cbz;
+StartupWMClass=cbzread
