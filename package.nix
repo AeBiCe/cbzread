@@ -6,7 +6,16 @@ buildGoModule {
 
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./go.mod ./go.sum ./main.go ./internal ];
+    fileset = lib.fileset.unions [
+      ./go.mod
+      ./go.sum
+      ./internal
+      ./main.go
+      ./parent.go
+      ./reader.go
+      ./picker.go
+      ./link.go
+    ];
   };
   vendorHash = "sha256-FXagt3mBvDrADFqBl8nJDWFqBmNDZjNsSaino+uGtZE=";
 
