@@ -31,6 +31,7 @@ const (
 	Reading Use = iota
 	Thumb
 	Cover
+	Small   // smaller than a thumbnail
 	Blurred // a thumbnail that does not give the story away
 )
 

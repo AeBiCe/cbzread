@@ -45,7 +45,7 @@ func TestFit(t *testing.T) {
 	if r.fit != fitWidth || r.room.Y == 0 {
 		t.Errorf("another comic has %v, room %v", r.fit, r.room)
 	}
-	d.press("M", "W", "M")
+	d.press("M", "M", "W", "M")
 	if r.fit != fitWidth {
 		t.Errorf("changed to %v in webtoon mode", r.fit)
 	}
@@ -54,7 +54,7 @@ func TestFit(t *testing.T) {
 		t.Errorf("%v, room %v", r.fit, r.room)
 	}
 	d.press("W")
-	if r.fit != fitPage || r.room != (f32.Point{}) || d.a.progress.View().Fit != "" {
+	if r.fit != fitPage || r.room != (f32.Point{}) || d.a.progress.View().Fit != "page" {
 		t.Errorf("%v, room %v", r.fit, r.room)
 	}
 }

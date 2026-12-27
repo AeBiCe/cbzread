@@ -17,6 +17,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 
+	"cbzread/internal/keys"
 	"cbzread/internal/pix"
 )
 
@@ -24,11 +25,13 @@ type mode int
 
 const (
 	paged mode = iota
+	twoPages
 	webtoon
+	modes
 )
 
 func (m mode) String() string {
-	return [...]string{"Pages", "Webtoon"}[m]
+	return [...]string{"One page", "Two pages", "Webtoon"}[m]
 }
 
 // fit is how a page fills the window at 100% zoom, outside webtoon mode.
@@ -38,9 +41,8 @@ const (
 	fitPage fit = iota // all of it is visible
 	fitWidth
 	fitHeight
+	fits
 )
-
-var fitNames = [...]string{"", "width", "height"} // as saved
 
 func (f fit) String() string {
 	return [...]string{"Fit page", "Fit width", "Fit height"}[f]
@@ -68,7 +70,8 @@ const (
 type reader struct {
 	mode    mode
 	fit     fit
-	page    int
+	shifted bool    // two pages start with the cover instead of the page after it
+	page    int     // the first on screen, if there are two
 	at      float32 // how far through the comic, from 0 to 1
 	showBar bool
 	zoom    float32
@@ -83,11 +86,11 @@ type reader struct {
 	glideX, glideY glide
 	clock          frameClock
 
+	moved    time.Time // when the pointer last did
 	press    f32.Point // where the pointer went down
 	last     f32.Point
 	pressed  bool
 	dragging bool
-	vim      vim
 	wheel    float32   // wheel movement towards the next page turn
 	hold     time.Time // no page turns by wheel before this
 
@@ -147,6 +150,9 @@ func (r *reader) zoomTo(zoom float32, at f32.Point) {
 // paneWidth fits one column of thumbnails and a scroll bar.
 const paneWidth = cellW + 20
 
+// hideAfter is how long the mouse pointer stays on a page without moving.
+const hideAfter = 1500 * time.Millisecond
+
 // layoutReader shows the pages, with the thumbnail pane to their left if that
 // is open.
 func (a *App) layoutReader(gtx layout.Context) {
@@ -166,7 +172,7 @@ func (a *App) layoutReader(gtx layout.Context) {
 	within(gtx, image.Rect(0, 0, left, view.Y), func(gtx layout.Context) {
 		line := gtx.Dp(1)
 		fillRect(gtx, image.Rect(left-line, 0, left, view.Y), colPanel)
-		clicked := r.pane.layout(gtx, a.th, b.PageCount(), false, func(gtx layout.Context, i int) {
+		clicked := r.pane.layout(gtx, a.th, b.PageCount(), nil, func(gtx layout.Context, i int) {
 			img, err := a.cache.Get(pix.Key{Book: b.ID(), Page: i, Use: pix.Thumb}, thumbBox(gtx), b.fetch(i, thumbBox(gtx).X))
 			a.thumbnail(gtx, img, err, fmt.Sprint(i+1), "")
 		})
@@ -197,12 +203,14 @@ func (a *App) layoutReading(gtx layout.Context) {
 		a.layoutPage(gtx)
 		r.at = 1
 		if n := b.PageCount(); n > 1 {
-			r.at = float32(r.page) / float32(n-1)
+			r.at = float32(a.reached()) / float32(n-1)
 		}
 	}
 	// This goes on top, so that all input comes here and none to the list.
 	event.Op(gtx.Ops, r)
-	if r.room != (f32.Point{}) {
+	if idle := gtx.Now.Sub(r.moved); idle >= hideAfter {
+		pointer.CursorNone.Add(gtx.Ops)
+	} else if gtx.Execute(op.InvalidateCmd{At: r.moved.Add(hideAfter)}); r.room != (f32.Point{}) {
 		pointer.CursorAllScroll.Add(gtx.Ops)
 	}
 	area.Pop()
@@ -232,7 +240,7 @@ func (a *App) layoutReading(gtx layout.Context) {
 		beside = append(beside, &a.next)
 	}
 	buttons := []*button{&a.back, &a.mode}
-	if r.mode == paged {
+	if r.mode != webtoon {
 		a.fit.label = r.fit.String()
 		buttons = append(buttons, &a.fit)
 	}
@@ -245,10 +253,10 @@ func (a *App) layoutReading(gtx layout.Context) {
 	top.Pop()
 	switch {
 	case a.mode.clicked:
-		a.setMode(1 - r.mode)
+		a.setMode((r.mode + 1) % modes)
 		a.host.Invalidate()
-	case r.mode == paged && a.fit.clicked:
-		a.nextFit()
+	case r.mode != webtoon && a.fit.clicked:
+		a.setFit((r.fit + 1) % fits)
 	}
 	if a.thumbs.clicked {
 		r.togglePane()
@@ -292,7 +300,7 @@ func (a *App) sliderInput(gtx layout.Context) {
 		at := (e.Position.X - float32(x0)) / float32(x1-x0)
 		n := a.book.PageCount()
 		page := int(min(max(at, 0), 1)*float32(n-1) + 0.5)
-		if page != r.page {
+		if first, last := a.spread(r.page); page < first || page > last {
 			r.jump(page)
 		}
 	}
@@ -306,7 +314,11 @@ func (a *App) layoutSlider(gtx layout.Context) {
 		fillRect(gtx, image.Rect(0, 0, view.X, h), colBg)
 		x0, x1 := sliderTrack(gtx)
 		label := image.Rect(0, h/2-gtx.Dp(10), x0, h)
-		a.textIn(gtx, label, fmt.Sprintf("%d / %d", r.page+1, a.book.PageCount()), 14, colText, 1)
+		page := fmt.Sprint(r.page + 1)
+		if last := a.reached(); last != r.page {
+			page += fmt.Sprintf("–%d", last+1)
+		}
+		a.textIn(gtx, label, fmt.Sprintf("%s / %d", page, a.book.PageCount()), 14, colText, 1)
 		t := gtx.Dp(2)
 		a.drawBar(gtx, image.Rect(x0, h/2-t, x1, h/2+t))
 		x, knob := x0+int(r.at*float32(x1-x0)), gtx.Dp(7)
@@ -317,7 +329,39 @@ func (a *App) layoutSlider(gtx layout.Context) {
 	})
 }
 
-// layoutPage shows a single page. At 100% zoom its size depends on the fit.
+// spread returns the first and last page of those shown together with page p.
+// They are the same outside two-page mode. The cover and pages that are wider
+// than high stand alone; pages of an unknown size count as narrow.
+func (a *App) spread(p int) (first, last int) {
+	if a.reader.mode != twoPages {
+		return p, p
+	}
+	b := a.book
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(b.sizes)
+	wide := func(i int) bool { return b.sizes[i].X > b.sizes[i].Y }
+	for first = 0; first < n; first = last + 1 {
+		last = first
+		cover := first == 0 && !a.reader.shifted
+		if !cover && first+1 < n && !wide(first) && !wide(first+1) {
+			last++
+		}
+		if p <= last {
+			return first, last
+		}
+	}
+	return p, p
+}
+
+// reached is the last page on screen.
+func (a *App) reached() int {
+	_, last := a.spread(a.reader.page)
+	return last
+}
+
+// layoutPage shows one page, or two next to each other. At 100% zoom their size
+// depends on the fit.
 func (a *App) layoutPage(gtx layout.Context) {
 	r, b := &a.reader, a.book
 	view := gtx.Constraints.Max
@@ -328,25 +372,77 @@ func (a *App) layoutPage(gtx layout.Context) {
 		box = full.Mul(1 << int(math.Ceil(math.Log2(float64(r.zoom)))))
 	}
 	get := func(i int) (*pix.Image, error) {
-		return a.cache.Get(pix.Key{Book: b.ID(), Page: i}, box, b.fetch(i, box.X))
+		box := box
+		if first, last := a.spread(i); first != last {
+			box.X /= 2
+		}
+		img, err := a.cache.Get(pix.Key{Book: b.ID(), Page: i}, box, b.fetch(i, box.X))
+		if _, known := b.size(i); !known && img != nil {
+			b.setSize(i, img.Size)
+			a.host.Invalidate() // It may be a wide page.
+		}
+		return img, err
 	}
-	img, err := get(r.page)
+	first, last := a.spread(r.page)
+	r.page = first
+	img, err := get(first)
+	var img2 *pix.Image
+	var err2 error
+	if last != first {
+		img2, err2 = get(last)
+	}
 	switch {
-	case err != nil:
-		a.centered(gtx, fmt.Sprintf("Cannot show page %d\n%v", r.page+1, err))
-	case img == nil:
-		a.centered(gtx, fmt.Sprintf("Loading page %d", r.page+1))
+	case img == nil && img2 == nil && err != nil:
+		a.centered(gtx, fmt.Sprintf("Cannot show page %d\n%v", first+1, err))
+	case img == nil && img2 == nil:
+		a.centered(gtx, fmt.Sprintf("Loading page %d", first+1))
+	case last == first:
+		drawImage(gtx, img, r.place(pix.Fit(img.Size, full), view))
 	default:
-		fit := pix.Fit(img.Size, full)
-		size := image.Pt(int(float32(fit.X)*r.zoom), int(float32(fit.Y)*r.zoom))
-		r.clamp(size, view)
-		drawImage(gtx, img, center(size, image.Rectangle{Max: view}).Add(r.pan.Round()))
+		// Both get the same height.
+		shape := func(i int, img, other *pix.Image) float64 {
+			size, known := b.size(i)
+			if img != nil {
+				size = img.Size
+			} else if !known {
+				size = other.Size
+			}
+			return float64(size.X) / float64(size.Y)
+		}
+		w1, w2 := shape(first, img, img2), shape(last, img2, img)
+		both := r.place(pix.Fit(image.Pt(int((w1+w2)*10000), 10000), full), view)
+		left, right := both, both
+		left.Max.X = both.Min.X + int(math.Round(float64(both.Dx())*w1/(w1+w2)))
+		right.Min.X = left.Max.X
+		a.halfPage(gtx, img, err, first, left)
+		a.halfPage(gtx, img2, err2, last, right)
 	}
-	for _, i := range []int{r.page + 1, r.page + 2, r.page - 1} {
-		if i >= 0 && i < b.PageCount() {
+	for _, i := range []int{last + 1, last + 2, first - 1, first - 2} {
+		if i >= 0 && i < b.PageCount() && (r.mode == twoPages || i != first-2) {
 			get(i)
 		}
 	}
+}
+
+// place returns where to draw something that has this size at 100% zoom.
+func (r *reader) place(fit, view image.Point) image.Rectangle {
+	size := image.Pt(int(float32(fit.X)*r.zoom), int(float32(fit.Y)*r.zoom))
+	r.clamp(size, view)
+	return center(size, image.Rectangle{Max: view}).Add(r.pan.Round())
+}
+
+// halfPage shows one of two pages, which may still be loading.
+func (a *App) halfPage(gtx layout.Context, img *pix.Image, err error, i int, area image.Rectangle) {
+	if img != nil {
+		drawImage(gtx, img, area)
+		return
+	}
+	fillRect(gtx, area, colPanel)
+	msg := fmt.Sprintf("Loading page %d", i+1)
+	if err != nil {
+		msg = fmt.Sprintf("Cannot show page %d: %v", i+1, err)
+	}
+	a.textIn(gtx, area.Inset(gtx.Dp(16)), msg, 14, colDim, 4)
 }
 
 // clamp keeps the edges of an image out of the window, or centers it if it is
@@ -459,12 +555,16 @@ func (a *App) animate(gtx layout.Context) {
 	gtx.Execute(op.InvalidateCmd{})
 }
 
-// turn moves by n pages in reading order. Going back when zoomed in starts at
-// the end of the page if fromEnd is set.
+// turn goes to the next page or pages, or back if n is negative. Going back
+// when zoomed in starts at the end of the page if fromEnd is set.
 func (a *App) turn(n int, fromEnd bool) {
 	r := &a.reader
-	to := min(max(r.page+n, 0), a.book.PageCount()-1)
-	if to == r.page {
+	first, last := a.spread(r.page)
+	to := last + 1
+	if n < 0 {
+		to, _ = a.spread(max(first-1, 0))
+	}
+	if to == first || to >= a.book.PageCount() {
 		return
 	}
 	r.jump(to)
@@ -512,79 +612,68 @@ func sign(d float32) int {
 func (a *App) readerKeys(gtx layout.Context) {
 	r := &a.reader
 	for {
-		name, mods, ok := pressed(gtx, vimFilters(
-			key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow},
-			key.Filter{Name: key.NameUpArrow}, key.Filter{Name: key.NameDownArrow},
-			key.Filter{Name: "H"}, key.Filter{Name: "J"}, key.Filter{Name: "K"}, key.Filter{Name: "L"},
-			key.Filter{Name: key.NameSpace, Optional: key.ModShift},
-			key.Filter{Name: key.NamePageUp}, key.Filter{Name: key.NamePageDown},
-			key.Filter{Name: key.NameHome}, key.Filter{Name: key.NameEnd},
-			key.Filter{Name: "1"}, key.Filter{Name: "2"},
-			key.Filter{Name: "M"}, key.Filter{Name: "I"}, key.Filter{Name: "T"}, key.Filter{Name: "W"},
-			key.Filter{Name: "N", Optional: key.ModShift}, key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter}, key.Filter{Name: key.NameF9}, key.Filter{Name: "0", Optional: key.ModCtrl},
-			key.Filter{Name: "+", Optional: key.ModShift | key.ModCtrl},
-			key.Filter{Name: "=", Optional: key.ModCtrl}, key.Filter{Name: "-", Optional: key.ModCtrl})...)
+		action, ok := a.in.next(gtx, keys.Left, keys.Right, keys.Up, keys.Down, keys.PageUp, keys.PageDown,
+			keys.HalfUp, keys.HalfDown, keys.First, keys.Last, keys.Select,
+			keys.OnePage, keys.TwoPages, keys.Webtoon, keys.NextMode, keys.ShiftPairs, keys.Fit, keys.NextIssue, keys.PreviousIssue,
+			keys.Thumbnails, keys.Bars, keys.ZoomIn, keys.ZoomOut, keys.ZoomReset)
 		if !ok {
 			return
 		}
 		height := float32(gtx.Constraints.Max.Y)
 		screen := height * 0.85
 		line := float32(gtx.Dp(120))
-		switch r.vim.translate(gtx.Now, name, mods) {
-		case key.NameRightArrow, "L":
+		switch action {
+		case keys.Right:
 			a.scrollX(line)
-		case key.NameLeftArrow, "H":
+		case keys.Left:
 			a.scrollX(-line)
-		case key.NameDownArrow, "J":
+		case keys.Down:
 			a.scrollY(line)
-		case key.NameUpArrow, "K":
+		case keys.Up:
 			a.scrollY(-line)
-		case key.NameSpace:
-			if mods.Contain(key.ModShift) {
-				screen = -screen
-			}
-			a.scrollY(screen)
-		case halfDown:
+		case keys.HalfDown:
 			a.scrollY(height / 2)
-		case halfUp:
+		case keys.HalfUp:
 			a.scrollY(-height / 2)
-		case key.NamePageDown:
+		case keys.PageDown:
 			a.scrollY(screen)
-		case key.NamePageUp:
+		case keys.PageUp:
 			a.scrollY(-screen)
-		case key.NameHome:
+		case keys.First:
 			r.jump(0)
-		case key.NameEnd:
+		case keys.Last:
 			r.jump(a.book.PageCount() - 1)
-		case "1":
+		case keys.OnePage:
 			a.setMode(paged)
-		case "2":
+		case keys.TwoPages:
+			a.setMode(twoPages)
+		case keys.Webtoon:
 			a.setMode(webtoon)
-		case "M":
-			a.setMode(1 - r.mode)
-		case "W":
-			if r.mode == paged {
-				a.nextFit()
+		case keys.NextMode:
+			a.setMode((r.mode + 1) % modes)
+		case keys.ShiftPairs:
+			r.shifted = !r.shifted
+		case keys.Fit:
+			if r.mode != webtoon {
+				a.setFit((r.fit + 1) % fits)
 			}
-		case "I":
+		case keys.Bars:
 			r.showBar = !r.showBar
-		case "N":
-			if mods.Contain(key.ModShift) {
-				a.readBeside(-1)
-			} else {
-				a.readBeside(1)
-			}
-		case key.NameReturn, key.NameEnter:
+		case keys.NextIssue:
+			a.readBeside(1)
+		case keys.PreviousIssue:
+			a.readBeside(-1)
+		case keys.Select:
 			if a.atEnd() {
 				a.readBeside(1)
 			}
-		case "T", key.NameF9:
+		case keys.Thumbnails:
 			r.togglePane()
-		case "+", "=":
+		case keys.ZoomIn:
 			a.zoomBy(gtx, zoomStep, f32.Point{})
-		case "-":
+		case keys.ZoomOut:
 			a.zoomBy(gtx, 1/zoomStep, f32.Point{})
-		case "0":
+		case keys.ZoomReset:
 			a.zoomBy(gtx, 1/r.zoom, f32.Point{})
 		}
 	}
@@ -615,7 +704,7 @@ func (a *App) readerPointer(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target:  r,
-			Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+			Kinds:   pointer.Move | pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
 			ScrollX: everything, ScrollY: everything,
 		})
 		if !ok {
@@ -624,6 +713,9 @@ func (a *App) readerPointer(gtx layout.Context) {
 		e, ok := ev.(pointer.Event)
 		if !ok {
 			continue
+		}
+		if e.Kind != pointer.Scroll {
+			r.moved = gtx.Now
 		}
 		switch e.Kind {
 		case pointer.Press:

@@ -90,6 +90,17 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "":
 		feed("Kavita", folder("On Deck", "Browse by On Deck", "on-deck", ""), folder("Recently Added", "Browse by Recently Added", "recent", ""),
 			folder("All Libraries", "Browse by Libraries", "libraries", ""))
+	case path == "/on-deck":
+		var all []string
+		for id := 1; id <= series; id++ {
+			for i := range 3 {
+				if n := k.progress[id*10+i]; n > 0 && k.progress[id*10+2] < pagesPerIssue {
+					all = append(all, folder(fmt.Sprintf("Series %d", id), "Format: Archive", fmt.Sprintf("series/%d", id), fmt.Sprintf("series-cover?seriesId=%d", id)))
+					break
+				}
+			}
+		}
+		feed("On Deck", all...)
 	case path == "/libraries":
 		var all []string
 		page := max(num("pageNumber"), 1)
@@ -445,4 +456,172 @@ func TestSlowServer(t *testing.T) {
 	if !d.top().loaded || len(d.top().entries) != 3 {
 		t.Errorf("opened %+v", d.top())
 	}
+}
+
+func TestServerMark(t *testing.T) {
+	k := newKavita(t)
+	d := openKavita(t, k)
+	d.press(key.NameEnd, key.NameReturn)
+	d.press(key.NameReturn)
+	f := d.top()
+	d.press(key.NameRightArrow, "U")
+	if !f.entries[1].Finished {
+		t.Error("not marked as read")
+	}
+	k.want(t, "marked as read", d, 11, pagesPerIssue)
+	d.press("U")
+	if f.entries[1].Finished || f.entries[1].Page != -1 {
+		t.Errorf("still at page %d", f.entries[1].Page)
+	}
+	k.want(t, "marked as unread", d, 11, 0)
+	d.press("R")
+	if e := d.top().entries[1]; e.Page != -1 || e.Finished {
+		t.Errorf("after loading again: page %d", e.Page)
+	}
+	d.press(key.NameHome, key.NameRightArrow, key.NameReturn)
+	d.press("U")
+	k.want(t, "marked on its own page", d, 11, pagesPerIssue)
+	if !d.top().entries[1].Finished || d.a.pages.read.label != "Read again" {
+		t.Errorf("the button says %q", d.a.pages.read.label)
+	}
+}
+
+// elsewhere changes the progress as if the user read on another device.
+func (k *fakeKavita) elsewhere(chapter, pages int) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.progress[chapter] = pages
+}
+
+func TestServerMarkAll(t *testing.T) {
+	k := newKavita(t)
+	d := openKavita(t, k)
+	d.press(key.NameEnd, key.NameReturn)
+	d.press(key.NameReturn)
+	k.elsewhere(12, 4)
+	d.chord(key.ModShift, "U")
+	d.shot("server-mark-all")
+	for i := range 3 {
+		k.want(t, "all read", d, 10+i, pagesPerIssue)
+	}
+	if d.a.markAll.label != "Mark all as unread" {
+		t.Errorf("the button says %q", d.a.markAll.label)
+	}
+	d.click(140, 26)
+	for i := range 3 {
+		k.want(t, "all unread", d, 10+i, 0)
+	}
+	if e := d.top().entries[2]; e.Page != -1 || e.Finished {
+		t.Errorf("page %d", e.Page)
+	}
+}
+
+func TestServerContinue(t *testing.T) {
+	k := newKavita(t)
+	k.elsewhere(30, pagesPerIssue)
+	k.elsewhere(31, 5)
+	d := openKavita(t, k)
+	d.shot("server-continue")
+	if s := d.a.servers[0]; len(s.resume.entries) != 1 || s.resume.entries[0].Info.Title != "Series 3" {
+		t.Fatalf("to continue: %+v", s.resume.entries)
+	}
+	d.press("C")
+	d.want("the second issue", viewReader, 5)
+	if d.a.book.Info().Title != "Issue #2" {
+		t.Errorf("opened %s", d.a.book.Info().Title)
+	}
+	d.press(key.NameEnd, "Q", "Q")
+	if d.want("its series", viewServer, 0); d.top().title != "Series 3" {
+		t.Errorf("in %s", d.top().title)
+	}
+	k.want(t, "finished", d, 31, pagesPerIssue)
+	d.press("Q")
+	// The row can be reached with the keyboard, here as well.
+	d.press("K")
+	if !d.a.upper {
+		t.Fatal("up did not go to the row")
+	}
+	d.press(key.NameReturn)
+	if d.want("the third issue", viewReader, 0); d.a.book.Info().Title != "Issue #3" {
+		t.Errorf("opened %s", d.a.book.Info().Title)
+	}
+	d.press(key.NameEnd, "Q", "Q", "Q")
+	if n := len(d.a.servers[0].resume.entries); n != 0 {
+		t.Errorf("%d to continue after the last issue", n)
+	}
+	// Without a row, the grid has the keyboard.
+	d.press(key.NameEnd, key.NameReturn)
+	if d.top().title != "All Libraries" {
+		t.Errorf("in %s", d.top().title)
+	}
+}
+
+func TestServerReadElsewhere(t *testing.T) {
+	defer func(old time.Duration) { fresh = old }(fresh)
+	fresh = 0
+	k := newKavita(t)
+	d := openKavita(t, k)
+	d.press(key.NameEnd, key.NameReturn)
+	d.press(key.NameReturn)
+	saved := func() int {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return k.saves
+	}
+
+	// The window gets the focus again while the series is open.
+	k.elsewhere(10, pagesPerIssue)
+	d.a.Focused()
+	d.settle()
+	if e := d.top().entries[0]; !e.Finished {
+		t.Errorf("the series still has page %d", e.Page)
+	}
+	// Or while a comic is.
+	d.press(key.NameHome, key.NameRightArrow, key.NameReturn)
+	k.elsewhere(11, 7)
+	d.a.Focused()
+	d.settle()
+	if d.want("comic", viewComic, 0); d.a.saved != 7 || d.a.pages.read.label != "Continue from page 8" {
+		t.Errorf("page %d, %q", d.a.saved, d.a.pages.read.label)
+	}
+	if saved() != 0 {
+		t.Error("looking changed the progress")
+	}
+	d.press("Q")
+
+	// Reading starts before the server has said how far the user is.
+	k.elsewhere(12, 4)
+	gate := make(chan struct{})
+	k.mu.Lock()
+	k.query = gate
+	k.mu.Unlock()
+	f := d.top()
+	d.a.openRemote(d.a.servers[0], f, 2)
+	d.a.startReading(0)
+	for range 20 {
+		d.frame()
+		time.Sleep(time.Millisecond)
+	}
+	d.want("not known yet", viewReader, 0)
+	if saved() != 0 {
+		t.Error("the first page was saved over what the server has")
+	}
+	close(gate)
+	d.settle()
+	d.want("known", viewReader, 4)
+	d.press(key.NameRightArrow, "Q")
+	k.want(t, "afterwards", d, 12, 5)
+
+	// What is read here in the meantime is not lost.
+	gate = make(chan struct{})
+	k.mu.Lock()
+	k.query = gate
+	k.mu.Unlock()
+	d.a.Focused()
+	d.press0(key.NameReturn, key.NameRightArrow, key.NameRightArrow)
+	close(gate)
+	d.settle()
+	d.want("goes on", viewReader, 7)
+	d.press("Q")
+	k.want(t, "in the end", d, 12, 7)
 }

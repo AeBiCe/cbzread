@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"log"
 	"slices"
 
 	"gioui.org/io/key"
@@ -15,6 +16,7 @@ import (
 	"gioui.org/widget/material"
 
 	"cbzread/internal/comic"
+	"cbzread/internal/keys"
 )
 
 const maxQuery = 200 // characters
@@ -58,7 +60,7 @@ func (a *App) searchKeys(gtx layout.Context) (typing, open bool) {
 	typing = gtx.Focused(&a.search)
 	if !typing {
 		for {
-			if _, _, ok := pressed(gtx, key.Filter{Name: "/", Optional: key.ModShift}, key.Filter{Name: "F", Required: key.ModCtrl}); !ok {
+			if _, ok := a.in.next(gtx, keys.Search); !ok {
 				break
 			}
 			gtx.Execute(key.FocusCmd{Tag: &a.search})
@@ -85,6 +87,14 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 		}
 	}
 
+	for !typing {
+		if _, ok := a.in.next(gtx, keys.Refresh); !ok {
+			break
+		}
+		a.rescan()
+		scanning = true
+	}
+
 	status := fmt.Sprintf("%d series · %s", len(a.library), count(a.comics, "comic"))
 	if len(a.shown) != len(a.library) {
 		status = fmt.Sprintf("%d of %d series", len(a.shown), len(a.library))
@@ -107,8 +117,21 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 			case len(a.shown) == 0:
 				return a.centered(gtx, "Nothing matches your search.")
 			}
+			if a.search.Text() == "" {
+				if h := a.layoutResume(gtx, typing, &a.covers, a.localTiles()); h > 0 {
+					defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
+					gtx.Constraints = layout.Exact(gtx.Constraints.Max.Sub(image.Pt(0, h)))
+					if a.view != viewLibrary {
+						return size
+					}
+				}
+			} else {
+				a.upper = false
+			}
+			lower := !typing && !a.upper
+			a.covers.noFocus = a.upper
 			a.zoomCovers(gtx, &a.covers, typing)
-			clicked := a.covers.layout(gtx, a.th, len(a.shown), !typing, func(gtx layout.Context, i int) {
+			clicked := a.covers.layout(gtx, a.th, len(a.shown), a.inputIf(lower), func(gtx layout.Context, i int) {
 				s := a.library[a.shown[i]]
 				sub := ""
 				if len(s.Issues) > 1 {
@@ -117,6 +140,10 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 				a.comicThumb(gtx, s.Cover(), s.Name, sub)
 			})
 			a.covers.zoomArea(gtx)
+			if a.covers.edge < 0 && a.resume.cols > 0 {
+				a.upper = true
+				a.host.Invalidate()
+			}
 			if clicked < 0 && open {
 				clicked = a.covers.selected
 			}
@@ -132,27 +159,23 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 
 // zoomCovers changes the size of the covers, and remembers it.
 func (a *App) zoomCovers(gtx layout.Context, g *grid, typing bool) {
-	v := a.progress.View()
-	g.zoom(v.CoverSize)
+	g.zoom(*a.prefs.CoverSize)
 	for !typing {
-		name, _, ok := pressed(gtx,
-			key.Filter{Name: "+", Optional: key.ModShift | key.ModCtrl}, key.Filter{Name: "=", Optional: key.ModCtrl},
-			key.Filter{Name: "-", Optional: key.ModCtrl}, key.Filter{Name: "0", Required: key.ModCtrl})
+		action, ok := a.in.next(gtx, keys.CoversLarger, keys.CoversLess, keys.CoversNormal)
 		if !ok {
 			break
 		}
-		switch name {
-		case "0":
+		switch action {
+		case keys.CoversNormal:
 			g.zoom(0)
-		case "-":
+		case keys.CoversLess:
 			g.zoom(g.level - 1)
 		default:
 			g.zoom(g.level + 1)
 		}
 	}
 	g.zoomInput(gtx)
-	v.CoverSize = g.level
-	a.saveView(v)
+	a.setCoverSize(g.level)
 }
 
 // libraryHeader has the search bar in the middle, if there is one, and the
@@ -174,11 +197,11 @@ func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status strin
 				if !search {
 					// Leave the same room, so that nothing jumps.
 					macro := op.Record(gtx.Ops)
-					dims := a.searchBar(gtx.Disabled(), false)
+					dims := searchBar(gtx.Disabled(), a.th, &a.search, "Search", false)
 					macro.Stop()
 					return dims
 				}
-				return a.searchBar(gtx, typing)
+				return searchBar(gtx, a.th, &a.search, "Search", typing)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = side, side
@@ -190,40 +213,78 @@ func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status strin
 	})
 }
 
-// libraryStatus shows the status, after a button for problems if there are any.
+// libraryStatus shows the status, and buttons for whatever is not about a single
+// comic.
 func (a *App) libraryStatus(gtx layout.Context, status string, typing bool) layout.Dimensions {
-	text := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		l := material.Label(a.th, 14, status)
-		l.MaxLines, l.Color = 1, colDim
-		return layout.Inset{Left: 12}.Layout(gtx, l.Layout)
-	})
-	if len(a.problems) == 0 {
-		return layout.Flex{}.Layout(gtx, text)
-	}
-	open := false
+	pick := a.host.Choose != nil && a.view == viewLibrary
 	for !typing {
-		if _, _, ok := pressed(gtx, key.Filter{Name: "E"}); !ok {
+		action, ok := a.in.next(gtx, keys.Problems, keys.Open)
+		if !ok {
 			break
 		}
-		open = true
+		if action == keys.Open {
+			a.pickFile()
+		} else if len(a.problems) > 0 {
+			a.problemsTab.clicked = true
+		}
 	}
-	a.problemsTab.label = count(len(a.problems), "problem")
-	dims := layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return a.problemsTab.layout(gtx, a.th)
-			})
-		}), text)
-	if open || a.problemsTab.clicked {
+	problems := a.problemsTab.clicked
+	row := []layout.FlexChild{layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := material.Label(a.th, 14, status)
+			l.MaxLines, l.Color = 1, colDim
+			return layout.Inset{Left: 12}.Layout(gtx, l.Layout)
+		})
+	})}
+	add := func(b *button) {
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, a.th) })
+		}))
+	}
+	if len(a.problems) > 0 {
+		a.problemsTab.label = count(len(a.problems), "problem")
+		add(&a.problemsTab)
+	}
+	if pick {
+		add(&a.open)
+	}
+	add(&a.menu)
+	dims := layout.Flex{Alignment: layout.Middle}.Layout(gtx, row...)
+	switch {
+	case problems || (len(a.problems) > 0 && a.problemsTab.clicked):
+		a.problemsTab.clicked = false
 		a.showProblems()
+	case pick && a.open.clicked:
+		a.pickFile()
+	case a.menu.clicked:
+		a.openPanel(settingsPanel)
 	}
 	return dims
 }
 
-func (a *App) searchBar(gtx layout.Context, typing bool) layout.Dimensions {
+// pickFile asks for a comic or a folder to open in a new window.
+func (a *App) pickFile() {
+	if a.choosing || a.host.Choose == nil {
+		return
+	}
+	a.choosing = true
+	a.async(func() func() {
+		err := a.host.Choose()
+		return func() {
+			a.choosing = false
+			if err != nil {
+				log.Print(err)
+				a.addProblem(problem{err.Error(), false})
+			}
+		}
+	})
+	a.host.Invalidate()
+}
+
+func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, typing bool) layout.Dimensions {
 	macro := op.Record(gtx.Ops)
 	dims := layout.Inset{Top: 7, Bottom: 7, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		e := material.Editor(a.th, &a.search, "Search")
+		e := material.Editor(th, field, hint)
 		e.TextSize, e.HintColor = unit.Sp(14), colDim
 		e.SelectionColor = colSelection
 		return e.Layout(gtx)

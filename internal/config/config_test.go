@@ -3,21 +3,39 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestBlurThumbnails(t *testing.T) {
+func TestSettings(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "config.json")
-	check := func(what string, want bool) {
-		t.Helper()
+	if c, err := Load(name); err != nil || c.BlurThumbnails != nil {
+		t.Errorf("no file: %+v, %v", c, err)
+	}
+	t.Setenv("HOME", "/home/me")
+	for text, wrong := range map[string]string{
+		`{"folders": ["/comics", "~/x"], "blur_thumbnails": false}`:                                                  "",
+		`{"reading_mode": "webtoon", "fit": "width", "cover_size": 2, "sharp_on_hover": true, "start_tab": "local"}`: "",
+		`{"keys": {"next_issue": ["x", "g n"]}, "pins": [{"server": "K", "title": "T", "page": "/x"}]}`:              "",
+		`{"theme": "~/night.yaml"}`:               "",
+		`{"theme": "tinty"}`:                      "",
+		`{"theme": "base24-dracula"}`:             "",
+		`{"theme": "dracula"}`:                    `"base16-nord"`,
+		`{"folders": ["x"]}`:                      "must start",
+		`{"reading_mode": "both"}`:                "webtoon",
+		`{"cover_size": 9}`:                       "cover_size",
+		`{"keys": {"jump": ["x"]}}`:               "jump",
+		`{"keys": {"fit": ["x"], "bars": ["x"]}}`: "both",
+		`{"pins": [{"server": "K"}]}`:             "pins",
+		`{"foldres": []}`:                         "foldres",
+	} {
+		os.WriteFile(name, []byte(text), 0o600)
 		c, err := Load(name)
-		if err != nil || c.BlurThumbnails != want {
-			t.Errorf("%s: blur %v, err %v", what, c.BlurThumbnails, err)
+		if (wrong == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), wrong)) {
+			t.Errorf("%s: %v", text, err)
+		}
+		if strings.Contains(text, "night") && c.Theme != "/home/me/night.yaml" {
+			t.Errorf("theme %s", c.Theme)
 		}
 	}
-	check("no file", true)
-	os.WriteFile(name, []byte(`{"folders": ["/comics"]}`), 0o600)
-	check("not set", true)
-	os.WriteFile(name, []byte(`{"folders": ["/comics"], "blur_thumbnails": false}`), 0o600)
-	check("off", false)
 }

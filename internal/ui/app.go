@@ -25,8 +25,10 @@ import (
 	"gioui.org/widget/material"
 
 	"cbzread/internal/comic"
+	"cbzread/internal/keys"
 	"cbzread/internal/pix"
 	"cbzread/internal/progress"
+	"cbzread/internal/settings"
 )
 
 // cacheBytes limits the memory used for decoded images.
@@ -50,22 +52,26 @@ type Host struct {
 	SetTitle         func(string)
 	ToggleFullscreen func()
 	Quit             func()
+	// Choose lets the user pick a comic or a folder, and opens that in a new
+	// window. It returns when that is done. It may be nil.
+	Choose func() error
 }
 
 // App is the whole user interface. Its methods must be called from one
 // goroutine, apart from the background work it starts itself.
 type App struct {
-	// Blur hides the details of the unread thumbnails on a comic's page. It may only
-	// be changed before the first call of Layout; the user can switch it.
+	// Blur hides the details of the unread thumbnails on a comic's page.
 	Blur bool
 	// SharpOnHover shows a blurred thumbnail sharp while the pointer is on it.
-	// It may only be changed before the first call of Layout.
 	SharpOnHover bool
 
 	host     Host
 	th       *material.Theme
 	cache    *pix.Cache
 	progress *progress.Store
+	prefs    prefs
+	in       keyInput
+	panel    panel
 	ctx      context.Context
 	cancel   context.CancelFunc
 	view     view
@@ -82,9 +88,12 @@ type App struct {
 	nextIssue button       // at the end of a comic
 	pending   atomic.Int32 // background work of async
 
-	mu       sync.Mutex // guards inbox, found and scanning
+	roots []string
+
+	mu       sync.Mutex // guards inbox, found, version and scanning
 	inbox    []func()
 	found    []comic.Entry
+	version  int // changes with found
 	scanning bool
 
 	problems     []problem
@@ -93,26 +102,35 @@ type App struct {
 	problemsTab  button
 	dismiss      button
 
-	started bool // the first scan has finished
-	comics  int
-	library []comic.Series
-	series  int // index in library
-	search  widget.Editor
-	shown   []int // indexes in library of the series that match the search
-	covers  grid
-	issues  detail
+	started  bool // the first scan has finished
+	comics   int
+	synced   int // the version of found that library has
+	library  []comic.Series
+	series   int // index in library
+	search   widget.Editor
+	shown    []int // indexes in library of the series that match the search
+	covers   grid
+	issues   detail
+	resume   grid // the comics to continue with
+	upper    bool // the keyboard is in the row of those
+	open     button
+	choosing bool // the picker is open
+	menu     button
+	mark     button // on a comic's page
+	markAll  button // on that of a series
 
-	book    *openBook
-	from    view // where the comic was opened
-	pages   detail
-	reader  reader
-	saved   int // page last written to progress, or -1
-	savedAt time.Time
-	back    button
-	mode    button
-	fit     button
-	window  bool // tag for the mouse buttons that work everywhere
-	thumbs  button
+	book      *openBook
+	from      view // where the comic was opened
+	pages     detail
+	reader    reader
+	saved     int // page last written to progress, or -1
+	savedAt   time.Time
+	startPage int // where reading began
+	back      button
+	mode      button
+	fit       button
+	window    bool // tag for the mouse buttons that work everywhere
+	thumbs    button
 }
 
 // New returns the UI and starts looking for comics in roots. If only one comic
@@ -121,15 +139,15 @@ type App struct {
 func New(roots []string, empty string, store *progress.Store, host Host) *App {
 	th := material.NewTheme()
 	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
-	th.Palette.Bg, th.Palette.Fg = colBg, colText
-	th.Palette.ContrastBg, th.Palette.ContrastFg = colAccent, colBg
 	a := &App{
-		Blur: true, host: host, th: th, empty: empty, progress: store, scanning: true,
-		back: button{label: "Back"}, thumbs: button{label: "Thumbnails"}, search: newSearch(),
+		host: host, th: th, empty: empty, progress: store, scanning: true,
+		back: button{label: "Back"}, thumbs: button{label: "Thumbnails"}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Dismiss"},
 		previous: button{label: "Previous"}, next: button{label: "Next"}, nextIssue: button{primary: true},
+		open: button{label: "Open…"}, menu: button{label: "≡"},
+		resume: grid{tiles: true},
 	}
-	a.covers.zoom(store.View().CoverSize)
+	a.Configure(settings.Settings{}, Schemes{}, nil)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.cache = pix.NewCache(cacheBytes, host.Invalidate)
 	go a.scan(roots)
@@ -151,6 +169,7 @@ func (a *App) scan(roots []string) {
 		}
 		a.mu.Lock()
 		a.found = append(a.found, e)
+		a.version++
 		a.mu.Unlock()
 		a.host.Invalidate()
 	}, a.scanProblem)
@@ -158,6 +177,35 @@ func (a *App) scan(roots []string) {
 	a.scanning = false
 	a.mu.Unlock()
 	a.host.Invalidate()
+}
+
+// rescan looks for comics again. The library stays as it is until that is done.
+func (a *App) rescan() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.scanning {
+		return
+	}
+	a.scanning = true
+	a.problems = slices.DeleteFunc(a.problems, func(p problem) bool { return p.lasting })
+	a.message = ""
+	go func() {
+		var found []comic.Entry
+		comic.Scan(a.ctx, a.roots, func(e comic.Entry) {
+			if e.Err != nil {
+				a.scanProblem(e.Err)
+			}
+			found = append(found, e)
+		}, a.scanProblem)
+		a.mu.Lock()
+		if a.ctx.Err() == nil {
+			a.found = found
+			a.version++
+		}
+		a.scanning = false
+		a.mu.Unlock()
+		a.host.Invalidate()
+	}()
 }
 
 func (a *App) scanProblem(err error) {
@@ -168,9 +216,23 @@ func (a *App) scanProblem(err error) {
 // syncLibrary takes newly found comics from the scanner.
 func (a *App) syncLibrary() (scanning bool) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.found) == a.comics {
-		return a.scanning
+	found, version, scanning := a.found, a.version, a.scanning
+	a.mu.Unlock()
+	if version == a.synced {
+		return scanning
+	}
+	a.synced = version
+	// Older versions kept progress by path.
+	ids := map[string]string{}
+	for _, e := range found {
+		if _, old := a.progress.Get(e.Path); old && e.ID != "" {
+			ids[e.Path] = e.ID
+		}
+	}
+	if len(ids) > 0 {
+		if err := a.progress.Rename(ids); err != nil {
+			log.Print("could not save progress: ", err)
+		}
 	}
 	// Series can move as more are found, so keep the user's place by name.
 	open, selected := "", ""
@@ -180,13 +242,13 @@ func (a *App) syncLibrary() (scanning bool) {
 	if a.covers.touched && a.covers.selected < len(a.shown) {
 		selected = a.library[a.shown[a.covers.selected]].Name
 	}
-	a.comics = len(a.found)
-	a.library = comic.GroupSeries(a.found)
+	a.comics = len(found)
+	a.library = comic.GroupSeries(found)
 	a.shown = a.shown[:0]
-	at := 0
+	at, gone := 0, open != ""
 	for i, s := range a.library {
 		if s.Name == open {
-			a.series = i
+			a.series, gone = i, false
 		}
 		if s.Matches(a.search.Text()) {
 			if s.Name == selected {
@@ -196,7 +258,17 @@ func (a *App) syncLibrary() (scanning bool) {
 		}
 	}
 	a.covers.selected = at
-	return a.scanning
+	if gone {
+		// Its comics may have been moved or deleted since.
+		a.series = 0
+		if a.view == viewSeries {
+			a.view = viewLibrary
+		}
+		if a.from == viewSeries {
+			a.from = viewLibrary
+		}
+	}
+	return scanning
 }
 
 // Layout handles input and draws one frame.
@@ -215,6 +287,11 @@ func (a *App) Layout(gtx layout.Context) {
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &a.window)
 	a.mouseBack(gtx)
+	if a.panel.kind != noPanel {
+		// The panel is drawn last, and gets all input.
+		defer a.layoutPanel(gtx)
+		gtx = gtx.Disabled()
+	}
 	a.globalKeys(gtx)
 	a.sourceKeys(gtx)
 	paint.Fill(gtx.Ops, colBg)
@@ -244,44 +321,60 @@ func (a *App) mouseBack(gtx layout.Context) {
 		if !ok {
 			return
 		}
-		if e, ok := ev.(pointer.Event); ok && e.Buttons == pointer.ButtonQuaternary && !a.atTop() {
-			a.goBack()
+		if e, ok := ev.(pointer.Event); ok && e.Buttons == pointer.ButtonQuaternary {
+			if a.panel.kind != noPanel {
+				a.closePanel()
+			} else if !a.atTop() {
+				a.goBack()
+			}
 		}
 	}
 }
 
-func (a *App) globalKeys(gtx layout.Context) {
-	filters := []event.Filter{
-		key.Filter{Name: key.NameF11}, key.Filter{Name: key.NameEscape},
-		key.Filter{Name: "Q", Required: key.ModCtrl},
+// inputIf returns the keyboard's input, or nil if that is for something else.
+func (a *App) inputIf(on bool) *keyInput {
+	if on {
+		return &a.in
 	}
-	if !gtx.Focused(&a.search) {
-		// These have another meaning while typing.
-		filters = append(filters, key.Filter{Name: "F"}, key.Filter{Name: "Q"}, key.Filter{Name: key.NameDeleteBackward})
+	return nil
+}
+
+func (a *App) globalKeys(gtx layout.Context) {
+	typing := gtx.Focused(&a.search)
+	for {
+		if _, _, ok := pressed(gtx, key.Filter{Name: key.NameEscape}); !ok {
+			break
+		}
+		if a.atTop() || typing {
+			gtx.Execute(key.FocusCmd{})
+			a.clearSearch()
+			continue
+		}
+		a.goBack()
 	}
 	for {
-		name, mods, ok := pressed(gtx, filters...)
+		action, ok := a.in.whileTyping(gtx, keys.Quit, keys.Fullscreen)
+		if !ok && !typing {
+			action, ok = a.in.next(gtx, keys.Quit, keys.Fullscreen, keys.Help, keys.Settings, keys.Back)
+		}
 		if !ok {
 			return
 		}
-		switch name {
-		case "F", key.NameF11:
+		switch action {
+		case keys.Quit:
+			a.host.Quit()
+		case keys.Fullscreen:
 			a.host.ToggleFullscreen()
-		case "Q":
-			if a.atTop() || mods.Contain(key.ModCtrl) {
+		case keys.Help:
+			a.openPanel(helpPanel)
+		case keys.Settings:
+			a.openPanel(settingsPanel)
+		case keys.Back:
+			if a.atTop() {
 				a.host.Quit()
-				continue
+			} else {
+				a.goBack()
 			}
-			a.goBack()
-		case key.NameEscape:
-			if a.atTop() || gtx.Focused(&a.search) {
-				gtx.Execute(key.FocusCmd{})
-				a.clearSearch()
-				continue
-			}
-			a.goBack()
-		default:
-			a.goBack()
 		}
 	}
 }
@@ -300,6 +393,9 @@ func (a *App) goBack() {
 		a.closeBook()
 		a.view = a.from
 		a.host.SetTitle("cbzread")
+		if a.view == viewServer {
+			a.refresh(a.servers[a.source])
+		}
 	case viewSeries:
 		a.view = viewLibrary
 	case viewProblems:
@@ -321,6 +417,7 @@ func (a *App) openSeries(i int) {
 
 func (a *App) startReading(page int) {
 	a.reader.jump(page)
+	a.reader.moved, a.startPage = time.Now(), a.reader.page
 	a.view = viewReader
 	a.host.Invalidate()
 }
@@ -337,13 +434,11 @@ func (a *App) openComic(s comic.Series, i int) bool {
 		a.addProblem(problem{err.Error(), true})
 		return false
 	}
-	page, ok := a.progress.Page(e.Path)
-	if !ok {
-		page = -1
-	}
+	page := a.readState(e).page
 	b := newOpenBook(a.ctx, f, func(page int) error {
-		return a.progress.Set(e.Path, page)
+		return a.progress.Set(e.ID, page)
 	}, a.host.Invalidate)
+	b.mark = func(read bool) { a.markLocal(read, e) }
 	b.shelf = &shelf{
 		at:       i,
 		len:      func() int { return len(s.Issues) },
@@ -367,10 +462,7 @@ func (a *App) showBook(b *openBook, page int) {
 	}
 	a.pages = newDetail(32) // Only a page number below each thumbnail.
 	a.reader = newReader()
-	a.reader.fit = fit(max(slices.Index(fitNames[:], a.progress.View().Fit), 0))
-	if a.progress.View().Webtoon {
-		a.reader.mode = webtoon
-	}
+	a.reader.fit, a.reader.mode = a.pageFit(), a.readingMode()
 	a.saved = -1
 	if page >= 0 {
 		a.saved = min(page, b.PageCount()-1)
@@ -392,38 +484,18 @@ func (a *App) resumePage() int {
 // saveProgress records the page being read. While reading it writes only every
 // few seconds, unless now is set.
 func (a *App) saveProgress(at time.Time, now bool) {
-	if a.book == nil || a.view != viewReader || a.reader.page == a.saved {
+	if a.book == nil || a.view != viewReader || a.reached() == a.saved {
 		return
+	}
+	if a.book.hold != nil && a.book.hold() && (!now || a.reader.page == a.startPage) {
+		return // The server may be about to say that the user is further on.
 	}
 	if !now && at.Sub(a.savedAt) < 3*time.Second {
 		return
 	}
-	a.saved, a.savedAt = a.reader.page, at
+	a.saved, a.savedAt = a.reached(), at
 	if err := a.book.save(a.saved); err != nil {
 		log.Print("could not save progress: ", err)
-	}
-}
-
-// setMode changes how this comic and all others are read.
-func (a *App) setMode(m mode) {
-	a.reader.setMode(m)
-	v := a.progress.View()
-	v.Webtoon = m == webtoon
-	a.saveView(v)
-}
-
-// nextFit changes how the pages of this comic and all others fill the window.
-func (a *App) nextFit() {
-	a.reader.setFit((a.reader.fit + 1) % fit(len(fitNames)))
-	v := a.progress.View()
-	v.Fit = fitNames[a.reader.fit]
-	a.saveView(v)
-	a.host.Invalidate()
-}
-
-func (a *App) saveView(v progress.View) {
-	if err := a.progress.SetView(v); err != nil {
-		log.Print("could not save the view: ", err)
 	}
 }
 
@@ -452,6 +524,9 @@ type openBook struct {
 	cancel context.CancelFunc
 	save   func(page int) error // remembers the page last read
 	shelf  *shelf               // nil if there is none
+	mark   func(read bool)      // as read or unread
+	folder *folder              // of a server, or nil
+	hold   func() bool          // whether to wait with saving; it may be nil
 	// preview shows a cover until the first page has loaded. It may be nil.
 	preview func(box image.Point) *pix.Image
 
@@ -506,19 +581,6 @@ func (b *openBook) fetch(i, width int) pix.Fetch {
 func (b *openBook) close() {
 	b.cancel()
 	b.Close()
-}
-
-// pressed returns the next key press that matches the filters.
-func pressed(gtx layout.Context, filters ...event.Filter) (key.Name, key.Modifiers, bool) {
-	for {
-		ev, ok := gtx.Event(filters...)
-		if !ok {
-			return "", 0, false
-		}
-		if e, isKey := ev.(key.Event); isKey && e.State == key.Press {
-			return e.Name, e.Modifiers, true
-		}
-	}
 }
 
 func count(n int, noun string) string {

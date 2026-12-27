@@ -3,10 +3,12 @@ package ui
 import (
 	"slices"
 
-	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
+	"cbzread/internal/keys"
+	"cbzread/internal/progress"
 )
 
 // maxDismissed limits how many dismissed problems are remembered.
@@ -34,15 +36,15 @@ func (a *App) showProblems() {
 }
 
 func (a *App) dismissProblems() {
-	v := a.progress.View()
-	v.Dismissed = slices.Clone(v.Dismissed)
-	for _, p := range a.problems {
-		if p.lasting {
-			v.Dismissed = append(v.Dismissed, p.text)
+	a.changeView(func(v *progress.View) {
+		all := slices.Clone(v.Dismissed)
+		for _, p := range a.problems {
+			if p.lasting {
+				all = append(all, p.text)
+			}
 		}
-	}
-	v.Dismissed = v.Dismissed[max(len(v.Dismissed)-maxDismissed, 0):]
-	a.saveView(v)
+		v.Dismissed = all[max(len(all)-maxDismissed, 0):]
+	})
 	a.problems = nil
 	a.message = ""
 	a.goBack()
@@ -51,17 +53,16 @@ func (a *App) dismissProblems() {
 func (a *App) layoutProblems(gtx layout.Context) {
 	dismiss := false
 	for {
-		name, _, ok := pressed(gtx, key.Filter{Name: "D"},
-			key.Filter{Name: "J"}, key.Filter{Name: "K"}, key.Filter{Name: key.NameDownArrow}, key.Filter{Name: key.NameUpArrow})
+		action, ok := a.in.next(gtx, keys.Dismiss, keys.Down, keys.Up)
 		if !ok {
 			break
 		}
 		step := gtx.Dp(60)
-		switch name {
-		case "D":
+		switch action {
+		case keys.Dismiss:
 			dismiss = true
 			continue
-		case "K", key.NameUpArrow:
+		case keys.Up:
 			step = -step
 		}
 		a.problemList.Position.Offset += step

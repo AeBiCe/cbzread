@@ -57,7 +57,7 @@ func (a *App) atEnd() bool {
 	if a.reader.mode == webtoon {
 		return a.reader.at >= 1
 	}
-	return a.reader.page == a.book.PageCount()-1
+	return a.reached() == a.book.PageCount()-1
 }
 
 // layoutNext puts a button for the next comic in the corner at the end.

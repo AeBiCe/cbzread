@@ -1,0 +1,131 @@
+package ui
+
+import (
+	"log"
+	"maps"
+	"slices"
+
+	"cbzread/internal/keys"
+	"cbzread/internal/progress"
+	"cbzread/internal/settings"
+	"cbzread/internal/theme"
+)
+
+// prefs are the settings in use. The config file comes first and then what the
+// user chose in the program, until they choose something else.
+type prefs struct {
+	settings.Settings
+	config  settings.Settings
+	stored  settings.Settings // as it was at the start
+	session keys.Bindings     // chosen since
+	schemes Schemes
+}
+
+// Configure sets what the config file has. It must be called before the first
+// call of Layout, and before SetSources.
+func (a *App) Configure(config settings.Settings, schemes Schemes, wrong []string) {
+	stored := a.progress.View().Settings
+	a.prefs = prefs{Settings: config.Over(stored), config: config, stored: stored, session: keys.Bindings{}, schemes: schemes}
+	s := &a.prefs
+	if s.CoverSize == nil {
+		s.CoverSize = new(int)
+	}
+	a.Blur = s.BlurThumbnails == nil || *s.BlurThumbnails
+	a.SharpOnHover = s.SharpOnHover != nil && *s.SharpOnHover
+	a.covers.zoom(*s.CoverSize)
+	a.in.keys = s.keyMap()
+	s.schemes.colors(s.Theme).use(a.th)
+	for _, w := range wrong {
+		log.Print(w)
+		a.addProblem(problem{w, false})
+	}
+}
+
+func (s *prefs) keyMap() *keys.Map { return keys.NewMap(s.session, s.config.Keys, s.stored.Keys) }
+
+// SetTinty is called when tinty applied another scheme. It may be called from
+// any goroutine.
+func (a *App) SetTinty(p theme.Palette) {
+	a.post(func() {
+		a.prefs.schemes.Tinty = &p
+		a.prefs.schemes.colors(a.prefs.Theme).use(a.th)
+	})
+}
+
+// choose changes settings and remembers that. The function must replace what
+// the settings refer to rather than change that.
+func (a *App) choose(f func(*settings.Settings)) {
+	f(&a.prefs.Settings)
+	a.changeView(func(v *progress.View) { f(&v.Settings) })
+	a.host.Invalidate()
+}
+
+func (a *App) changeView(f func(*progress.View)) {
+	if err := a.progress.ChangeView(f); err != nil {
+		log.Print("could not save the view: ", err)
+	}
+}
+
+// setMode changes how all comics are read.
+func (a *App) setMode(m mode) {
+	if a.book != nil {
+		a.reader.setMode(m)
+	}
+	a.choose(func(s *settings.Settings) { s.ReadingMode = settings.Modes[m] })
+}
+
+// setFit changes how the pages of all comics fill the window.
+func (a *App) setFit(f fit) {
+	if a.book != nil {
+		a.reader.setFit(f)
+	}
+	a.choose(func(s *settings.Settings) { s.Fit = settings.Fits[f] })
+}
+
+func (a *App) readingMode() mode {
+	return mode(max(slices.Index(settings.Modes, a.prefs.ReadingMode), 0))
+}
+func (a *App) pageFit() fit { return fit(max(slices.Index(settings.Fits, a.prefs.Fit), 0)) }
+
+func (a *App) setCoverSize(size int) {
+	size = min(max(size, settings.MinCoverSize), settings.MaxCoverSize)
+	if size != *a.prefs.CoverSize {
+		a.choose(func(s *settings.Settings) { s.CoverSize = &size })
+	}
+}
+
+func (a *App) setBlur(on bool) {
+	a.Blur = on
+	a.choose(func(s *settings.Settings) { s.BlurThumbnails = &on })
+}
+
+func (a *App) setSharp(on bool) {
+	a.SharpOnHover = on
+	a.choose(func(s *settings.Settings) { s.SharpOnHover = &on })
+}
+
+func (a *App) setTheme(name string) {
+	a.choose(func(s *settings.Settings) { s.Theme = name })
+	a.prefs.schemes.colors(name).use(a.th)
+}
+
+func (a *App) setKeys(b keys.Bindings) {
+	maps.Copy(a.prefs.session, b)
+	a.in.keys = a.prefs.keyMap()
+	a.changeView(func(v *progress.View) {
+		all := maps.Clone(v.Keys)
+		if all == nil {
+			all = keys.Bindings{}
+		}
+		maps.Copy(all, b)
+		v.Keys = all
+	})
+	a.host.Invalidate()
+}
+
+func (a *App) resetKeys() {
+	a.prefs.session = keys.Defaults()
+	a.in.keys = a.prefs.keyMap()
+	a.changeView(func(v *progress.View) { v.Keys = nil })
+	a.host.Invalidate()
+}

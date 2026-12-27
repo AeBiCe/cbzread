@@ -1,0 +1,83 @@
+// Package settings has everything that the user can change, either in the
+// program or in the config file.
+package settings
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"cbzread/internal/keys"
+)
+
+// Settings are the user's choices. Whatever is empty was not chosen.
+type Settings struct {
+	ReadingMode string `json:"reading_mode,omitempty"` // one of Modes
+	Fit         string `json:"fit,omitempty"`          // one of Fits
+	CoverSize   *int   `json:"cover_size,omitempty"`   // steps from the normal size
+	// BlurThumbnails hides what happens on the unread pages shown on a comic's
+	// own page. It is on unless turned off.
+	BlurThumbnails *bool `json:"blur_thumbnails,omitempty"`
+	// SharpOnHover shows a blurred thumbnail sharp under the mouse pointer.
+	SharpOnHover *bool `json:"sharp_on_hover,omitempty"`
+	// Theme is "default", "light", "tinty", the name of one of tinty's schemes,
+	// or the path of a scheme.
+	Theme string        `json:"theme,omitempty"`
+	Keys  keys.Bindings `json:"keys,omitempty"`
+	Pins  []Pin         `json:"pins,omitempty"`
+	// StartTab is "local" or the name of a server. Without it, the tab last used
+	// is shown.
+	StartTab string `json:"start_tab,omitempty"`
+}
+
+// Pin is a page of a server that has its own tab.
+type Pin struct {
+	Server string `json:"server"` // its name in the config file
+	Title  string `json:"title"`
+	// Page is where it is on the server. It must not contain a key.
+	Page string `json:"page"`
+}
+
+const MinCoverSize, MaxCoverSize = -2, 5 // about 100 to 490 dp wide
+
+var (
+	Modes = []string{"one-page", "two-pages", "webtoon"}
+	Fits  = []string{"page", "width", "height"}
+)
+
+// Check reports mistakes.
+func (s Settings) Check() error {
+	oneOf := func(name, value string, all []string) error {
+		if value == "" || slices.Contains(all, value) {
+			return nil
+		}
+		return fmt.Errorf(`%q must be one of "%s"`, name, strings.Join(all, `", "`))
+	}
+	if err := cmp.Or(oneOf("reading_mode", s.ReadingMode, Modes), oneOf("fit", s.Fit, Fits), s.Keys.Check()); err != nil {
+		return err
+	}
+	if n := s.CoverSize; n != nil && (*n < MinCoverSize || *n > MaxCoverSize) {
+		return fmt.Errorf(`"cover_size" must be from %d to %d`, MinCoverSize, MaxCoverSize)
+	}
+	for _, p := range s.Pins {
+		if p.Server == "" || p.Title == "" || p.Page == "" {
+			return errors.New(`each of the "pins" needs a "server", "title" and "page"`)
+		}
+	}
+	return nil
+}
+
+// Over returns s with whatever it leaves out taken from below. Keys and pins
+// are not included, because those are combined.
+func (s Settings) Over(below Settings) Settings {
+	return Settings{
+		ReadingMode:    cmp.Or(s.ReadingMode, below.ReadingMode),
+		Fit:            cmp.Or(s.Fit, below.Fit),
+		CoverSize:      cmp.Or(s.CoverSize, below.CoverSize),
+		BlurThumbnails: cmp.Or(s.BlurThumbnails, below.BlurThumbnails),
+		SharpOnHover:   cmp.Or(s.SharpOnHover, below.SharpOnHover),
+		Theme:          cmp.Or(s.Theme, below.Theme),
+	}
+}

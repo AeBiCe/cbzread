@@ -1,0 +1,516 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/gesture"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"cbzread/internal/keys"
+)
+
+type panelKind int
+
+const (
+	noPanel panelKind = iota
+	helpPanel
+	settingsPanel
+)
+
+// panel is shown on top of everything else.
+type panel struct {
+	kind   panelKind
+	list   widget.List
+	close  button
+	reset  button
+	other  button // to the other panel
+	scrim  bool   // tag for what is around it
+	inside bool   // tag for the panel itself
+
+	// The settings are rows of chips.
+	row, col int
+	reveal   bool
+	clicks   map[[2]int]*gesture.Click
+	asking   keys.Action // the action that the next key press is for
+	message  string
+}
+
+func (a *App) openPanel(kind panelKind) {
+	a.panel = panel{
+		kind: kind, list: widget.List{List: layout.List{Axis: layout.Vertical}}, clicks: map[[2]int]*gesture.Click{},
+		close: button{label: "Close"}, reset: button{label: "Reset all keys"}, other: button{label: "Settings"}, row: 1,
+	}
+	if kind == settingsPanel {
+		a.panel.other.label = "Show keys"
+	}
+	a.host.Invalidate()
+}
+
+func (a *App) closePanel() {
+	a.panel.kind = noPanel
+	a.host.Invalidate()
+}
+
+// layoutPanel draws the open panel over the rest of the window.
+func (a *App) layoutPanel(gtx layout.Context) {
+	p, view := &a.panel, gtx.Constraints.Max
+	a.panelKeys(gtx)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.scrim, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Buttons == pointer.ButtonPrimary {
+			a.closePanel()
+		}
+	}
+	area := clip.Rect{Max: view}.Push(gtx.Ops)
+	paint.Fill(gtx.Ops, color.NRGBA{A: 0xa0})
+	event.Op(gtx.Ops, &p.scrim)
+	pointer.CursorDefault.Add(gtx.Ops)
+	area.Pop()
+
+	margin := gtx.Dp(24)
+	size := image.Pt(min(gtx.Dp(880), view.X-2*margin), min(gtx.Dp(740), view.Y-2*margin))
+	if size.X <= 0 || size.Y <= 0 {
+		return
+	}
+	r := center(size, image.Rectangle{Max: view})
+	shape := clip.UniformRRect(r, gtx.Dp(10))
+	fillShape(gtx, shape.Op(gtx.Ops), colBg)
+	paint.FillShape(gtx.Ops, colHover, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
+	within(gtx, r, func(gtx layout.Context) {
+		event.Op(gtx.Ops, &p.inside) // Keep clicks from reaching the scrim.
+		title, status, right := "Keys", "", []*button{&p.other, &p.close}
+		if p.kind == settingsPanel {
+			title, status, right = "Settings", p.message, []*button{&p.reset, &p.other, &p.close}
+		}
+		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.header(gtx, title, status, nil, right) }),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if p.kind == helpPanel {
+					a.layoutHelp(gtx)
+				} else {
+					a.layoutSettings(gtx)
+				}
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			}),
+		)
+	})
+	switch {
+	case p.close.clicked:
+		a.closePanel()
+	case p.kind == settingsPanel && p.reset.clicked:
+		a.resetKeys()
+		p.message = "All keys are as usual again"
+	case p.other.clicked:
+		a.openPanel(helpPanel + settingsPanel - p.kind)
+	}
+}
+
+// panelKeys handles the keyboard. The arrows, Enter and Escape always work here,
+// whatever the user has chosen.
+func (a *App) panelKeys(gtx layout.Context) {
+	p := &a.panel
+	if p.asking != "" {
+		a.askKey(gtx)
+		return
+	}
+	do := func(action keys.Action) {
+		switch action {
+		case keys.Quit:
+			a.host.Quit()
+		case keys.Fullscreen:
+			a.host.ToggleFullscreen()
+		case keys.Back:
+			a.closePanel()
+		case keys.Help, keys.Settings:
+			if want := map[keys.Action]panelKind{keys.Help: helpPanel, keys.Settings: settingsPanel}[action]; p.kind != want {
+				a.openPanel(want)
+			} else {
+				a.closePanel()
+			}
+		default:
+			if p.kind == settingsPanel {
+				a.moveInSettings(action)
+				return
+			}
+			step := map[keys.Action]int{keys.Up: -60, keys.Down: 60, keys.PageUp: -400, keys.PageDown: 400, keys.HalfUp: -200, keys.HalfDown: 200, keys.First: -1e6, keys.Last: 1e6}[action]
+			p.list.Position.Offset += gtx.Dp(unit.Dp(step))
+			p.list.Position.BeforeEnd = true
+		}
+	}
+	for {
+		name, _, ok := pressed(gtx, key.Filter{Name: key.NameEscape}, key.Filter{Name: key.NameUpArrow}, key.Filter{Name: key.NameDownArrow},
+			key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow}, key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter})
+		if !ok {
+			break
+		}
+		do(map[key.Name]keys.Action{
+			key.NameEscape: keys.Back, key.NameUpArrow: keys.Up, key.NameDownArrow: keys.Down, key.NameLeftArrow: keys.Left,
+			key.NameRightArrow: keys.Right, key.NameReturn: keys.Select, key.NameEnter: keys.Select,
+		}[name])
+	}
+	for p.asking == "" {
+		action, ok := a.in.next(gtx, keys.Quit, keys.Fullscreen, keys.Help, keys.Settings, keys.Back, keys.Up, keys.Down, keys.Left, keys.Right,
+			keys.PageUp, keys.PageDown, keys.HalfUp, keys.HalfDown, keys.First, keys.Last, keys.Select)
+		if !ok {
+			return
+		}
+		do(action)
+	}
+}
+
+// askKey waits for the key that the user wants to add to an action.
+func (a *App) askKey(gtx layout.Context) {
+	p := &a.panel
+	any := key.ModCtrl | key.ModShift | key.ModAlt | key.ModSuper
+	for {
+		// Some keys only reach those who ask for them by name.
+		name, mods, ok := pressed(gtx, key.Filter{Optional: any}, key.Filter{Name: key.NameTab, Optional: any},
+			key.Filter{Name: key.NameUpArrow, Optional: any}, key.Filter{Name: key.NameDownArrow, Optional: any},
+			key.Filter{Name: key.NameLeftArrow, Optional: any}, key.Filter{Name: key.NameRightArrow, Optional: any})
+		if !ok {
+			return
+		}
+		if name == key.NameEscape {
+			p.asking, p.message = "", ""
+			a.host.Invalidate()
+			return
+		}
+		c, ok := keys.Pressed(name, mods)
+		if !ok {
+			continue // Such as Shift itself.
+		}
+		k := keys.Key{First: c}
+		b, from := a.in.keys.Give(p.asking, k)
+		p.asking, p.message = "", ""
+		if len(from) > 0 {
+			p.message = fmt.Sprintf("%s was for: %s", k, strings.Join(from, "; "))
+		}
+		a.setKeys(b)
+		return
+	}
+}
+
+// layoutHelp lists all keys in two columns.
+func (a *App) layoutHelp(gtx layout.Context) {
+	group := func(g keys.Group) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			rows := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := material.Label(a.th, 14, g.Name)
+				l.Color, l.Font.Weight = colAccent, font.Bold
+				return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout)
+			})}
+			for _, i := range g.Actions {
+				text := "–"
+				if all := a.in.keys.Keys(i.Action); len(all) > 0 {
+					var s []string
+					for _, k := range all {
+						s = append(s, shown(k))
+					}
+					text = strings.Join(s, "  ")
+				}
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{}.Layout(gtx,
+							layout.Flexed(0.58, func(gtx layout.Context) layout.Dimensions {
+								l := material.Label(a.th, 13, i.Text)
+								l.Color = colDim
+								return layout.Inset{Right: 10}.Layout(gtx, l.Layout)
+							}),
+							layout.Flexed(0.42, material.Label(a.th, 13, text).Layout),
+						)
+					})
+				}))
+			}
+			return layout.Inset{Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			})
+		})
+	}
+	mouse := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		l := material.Label(a.th, 13, "Escape goes back everywhere.\n\nWith the mouse: click the left or right of a page to turn it, and the middle for the bars. "+
+			"Ctrl with the wheel zooms, or changes the size of the covers. The back button goes back.")
+		l.Color = colDim
+		return l.Layout(gtx)
+	})
+	material.List(a.th, &a.panel.list).Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+		return layout.Inset{Left: 16, Right: 16, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			g := keys.Groups
+			column := func(rows ...layout.FlexChild) layout.Widget {
+				return func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+				}
+			}
+			if gtx.Constraints.Max.X < gtx.Dp(640) {
+				return column(group(g[0]), group(g[1]), group(g[2]), group(g[3]), mouse)(gtx)
+			}
+			return layout.Flex{}.Layout(gtx,
+				layout.Flexed(0.5, column(group(g[0]), group(g[1]), mouse)),
+				layout.Rigid(layout.Spacer{Width: 24}.Layout),
+				layout.Flexed(0.5, column(group(g[2]), group(g[3]))),
+			)
+		})
+	})
+}
+
+var arrows = strings.NewReplacer("Left", "←", "Right", "→", "Up", "↑", "Down", "↓", "PageUp", "PageUp", "PageDown", "PageDown")
+
+// shown is how a key is written on screen.
+func shown(k keys.Key) string {
+	s := k.String()
+	if strings.Contains(s, "Page") {
+		return s
+	}
+	return arrows.Replace(s)
+}
+
+// chip is something to choose in the settings.
+type chip struct {
+	label  string
+	active bool
+	do     func()
+}
+
+type settingsRow struct {
+	title string // on its own, a heading
+	note  string
+	chips []chip
+}
+
+const configNote = "Set in config.json, so changes last until you quit"
+
+func (a *App) settingsRows() []settingsRow {
+	s := &a.prefs
+	note := func(set bool, other string) string {
+		if set {
+			return configNote
+		}
+		return other
+	}
+	onOff := func(on bool, set func(bool)) []chip {
+		return []chip{{"On", on, func() { set(true) }}, {"Off", !on, func() { set(false) }}}
+	}
+	var modeChips, fitChips []chip
+	for m := range modes {
+		modeChips = append(modeChips, chip{m.String(), a.readingMode() == m, func() { a.setMode(m) }})
+	}
+	for f := range fits {
+		fitChips = append(fitChips, chip{f.String(), a.pageFit() == f, func() { a.setFit(f) }})
+	}
+	size := *s.CoverSize
+	theme := func(label, name string) chip {
+		return chip{label, s.Theme == name || (s.Theme == "" && name == "default"), func() { a.setTheme(name) }}
+	}
+	themes := []chip{theme("Default", "default"), theme("Light", "light")}
+	if t := s.schemes.Tinty; t != nil {
+		themes = append(themes, theme("Follow tinty: "+t.Name, "tinty"))
+	}
+	if t := s.schemes.Config; t != nil {
+		themes = append(themes, theme(t.Name, s.config.Theme))
+	}
+	rows := []settingsRow{
+		{title: "Look"},
+		{"Theme", note(s.config.Theme != "", ""), themes},
+		{"Size of the covers", note(s.config.CoverSize != nil, ""), []chip{
+			{"Smaller", size < 0, func() { a.setCoverSize(size - 1) }},
+			{"Normal", size == 0, func() { a.setCoverSize(0) }},
+			{"Larger", size > 0, func() { a.setCoverSize(size + 1) }},
+		}},
+		{title: "Reading"},
+		{"Pages", note(s.config.ReadingMode != "", ""), modeChips},
+		{"Fit", note(s.config.Fit != "", "Not for webtoons"), fitChips},
+		{"Blur the thumbnails of unread pages", note(s.config.BlurThumbnails != nil, ""), onOff(a.Blur, a.setBlur)},
+		{"But not the one under the pointer", note(s.config.SharpOnHover != nil, ""), onOff(a.SharpOnHover, a.setSharp)},
+	}
+	for _, g := range keys.Groups {
+		rows = append(rows, settingsRow{title: "Keys: " + strings.ToLower(g.Name[:1]) + g.Name[1:], note: "Select a key to remove it"})
+		for _, i := range g.Actions {
+			_, set := s.config.Keys[string(i.Action)]
+			row := settingsRow{title: i.Text, note: note(set, "")}
+			for _, k := range a.in.keys.Keys(i.Action) {
+				row.chips = append(row.chips, chip{shown(k), false, func() {
+					a.setKeys(a.in.keys.Take(i.Action, k))
+					a.panel.message = ""
+				}})
+			}
+			if a.panel.asking == i.Action {
+				row.chips = append(row.chips, chip{"Press a key…", true, func() { a.panel.asking = "" }})
+			} else {
+				row.chips = append(row.chips, chip{"Add", false, func() {
+					a.panel.asking, a.panel.message = i.Action, "Press a key, or Escape to cancel"
+				}})
+			}
+			if a.in.keys.Changed(i.Action) {
+				row.chips = append(row.chips, chip{"Reset", false, func() {
+					a.setKeys(a.in.keys.Reset(i.Action))
+					a.panel.message = ""
+				}})
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+func (a *App) moveInSettings(action keys.Action) {
+	p, rows := &a.panel, a.settingsRows()
+	move := func(by int) {
+		step := 1
+		if by < 0 {
+			step, by = -1, -by
+		}
+		for i := p.row + step; i >= 0 && i < len(rows) && by > 0; i += step {
+			if len(rows[i].chips) > 0 {
+				p.row, by = i, by-1
+			}
+		}
+	}
+	switch action {
+	case keys.Up:
+		move(-1)
+	case keys.Down:
+		move(1)
+	case keys.PageUp, keys.HalfUp:
+		move(-8)
+	case keys.PageDown, keys.HalfDown:
+		move(8)
+	case keys.First:
+		move(-len(rows))
+	case keys.Last:
+		move(len(rows))
+	case keys.Left:
+		p.col = max(min(p.col, len(rows[p.row].chips)-1)-1, 0)
+	case keys.Right:
+		p.col++
+	case keys.Select:
+		chips := rows[p.row].chips
+		chips[min(p.col, len(chips)-1)].do()
+		a.host.Invalidate()
+	}
+	p.col = min(p.col, len(rows[p.row].chips)-1)
+	p.reveal = true
+}
+
+func (a *App) layoutSettings(gtx layout.Context) {
+	p, rows := &a.panel, a.settingsRows()
+	if pos := &p.list.Position; p.reveal {
+		if p.reveal = false; p.row <= pos.First {
+			pos.First, pos.Offset = max(p.row-1, 0), 0 // With the heading, if there is one.
+		} else if last := pos.First + pos.Count - 2; p.row > last {
+			pos.First += p.row - last
+		}
+		pos.BeforeEnd = true
+	}
+	var do func()
+	material.List(a.th, &p.list).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		r := rows[i]
+		inset := layout.Inset{Left: 16, Right: 16, Top: 3, Bottom: 3}
+		if len(r.chips) == 0 {
+			inset.Top, inset.Bottom = 14, 4
+		}
+		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			width := gtx.Constraints.Max.X
+			left := gtx
+			left.Constraints.Min = image.Point{}
+			left.Constraints.Max.X = width * 2 / 5
+			if len(r.chips) == 0 {
+				left.Constraints.Max.X = width
+			}
+			label := layout.Flex{Axis: layout.Vertical}.Layout(left,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := material.Label(a.th, 14, r.title)
+					top := unit.Dp(5) // Level with the chips.
+					if len(r.chips) == 0 {
+						l.Color, l.Font.Weight, top = colAccent, font.Bold, 0
+					}
+					return layout.Inset{Top: top}.Layout(gtx, l.Layout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if r.note == "" {
+						return layout.Dimensions{}
+					}
+					l := material.Label(a.th, 12, r.note)
+					l.Color = colDim
+					return l.Layout(gtx)
+				}),
+			)
+			x0 := width*2/5 + gtx.Dp(12)
+			right := gtx
+			right.Constraints = layout.Constraints{Max: image.Pt(max(width-x0, 1), gtx.Constraints.Max.Y)}
+			at := op.Offset(image.Pt(x0, 0)).Push(gtx.Ops)
+			h := a.layoutChips(right, i, r.chips, &do)
+			at.Pop()
+			return layout.Dimensions{Size: image.Pt(width, max(label.Size.Y, h))}
+		})
+	})
+	if do != nil {
+		do()
+		a.host.Invalidate()
+	}
+}
+
+// layoutChips draws the chips of a row, on more lines if needed. It returns
+// their height.
+func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, do *func()) int {
+	p := &a.panel
+	x, y, line, space := 0, 0, 0, gtx.Dp(6)
+	for i, c := range chips {
+		id := [2]int{row, i}
+		click := p.clicks[id]
+		if click == nil {
+			click = new(gesture.Click)
+			p.clicks[id] = click
+		}
+		if clicks(gtx, click) {
+			p.row, p.col, *do = row, i, c.do
+		}
+		macro := op.Record(gtx.Ops)
+		l := material.Label(a.th, 14, c.label)
+		l.MaxLines = 1
+		if c.active {
+			l.Color = colOnAccent
+		}
+		cgtx := gtx
+		cgtx.Constraints.Min = image.Point{}
+		dims := layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}.Layout(cgtx, l.Layout)
+		call := macro.Stop()
+		if x > 0 && x+dims.Size.X > gtx.Constraints.Max.X {
+			x, y = 0, y+line+space
+		}
+		at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		shape := clip.UniformRRect(image.Rectangle{Max: dims.Size}, gtx.Dp(6))
+		bg := colPanel
+		if c.active {
+			bg = colAccent
+		} else if click.Hovered() {
+			bg = colHover
+		}
+		fillShape(gtx, shape.Op(gtx.Ops), bg)
+		if row == p.row && i == p.col {
+			paint.FillShape(gtx.Ops, colText, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(2))}.Op())
+		}
+		area := shape.Push(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		click.Add(gtx.Ops)
+		call.Add(gtx.Ops)
+		area.Pop()
+		at.Pop()
+		x, line = x+dims.Size.X+space, dims.Size.Y
+	}
+	return y + line
+}

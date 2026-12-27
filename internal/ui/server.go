@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"gioui.org/font"
-	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -18,9 +17,11 @@ import (
 	"gioui.org/widget/material"
 
 	"cbzread/internal/comic"
+	"cbzread/internal/keys"
 	"cbzread/internal/opds"
 	"cbzread/internal/pix"
 	"cbzread/internal/progress"
+	"cbzread/internal/settings"
 )
 
 // maxListed limits how much of an endless catalog is loaded.
@@ -37,12 +38,18 @@ type Source struct {
 type server struct {
 	*connection
 	tab     button
-	pin     progress.Pin // empty for a whole server
+	pin     settings.Pin // empty for a whole server
 	folders []*folder    // the start, then the way to what is open
 
 	likely      string // the address that the user may open next
 	likelySince time.Time
 	ahead       *opds.Ahead
+
+	resume      *folder // what the server says the user is in the middle of
+	outdated    bool    // that has to be fetched again
+	resuming    bool    // it is being fetched
+	resumeAt    time.Time
+	resumeSaves int // the value of saves when it was fetched
 }
 
 // connection is shared by the tabs of one server.
@@ -51,9 +58,10 @@ type connection struct {
 	client  *opds.Client
 	opening bool
 	err     error
+	saves   int // how often progress was changed here
 }
 
-func (s *server) pinned() bool { return s.pin != progress.Pin{} }
+func (s *server) pinned() bool { return s.pin != settings.Pin{} }
 
 // id identifies the tab in the saved view.
 func (s *server) id() string {
@@ -68,6 +76,7 @@ const localTab = "local"
 // folder is an open feed of the catalog, loaded as far as the user has
 // scrolled.
 type folder struct {
+	server *server
 	title  string
 	page   string      // for a pin; empty if this cannot be pinned
 	about  *opds.Entry // the entry that led here, if any
@@ -86,6 +95,11 @@ type folder struct {
 	comics  bool // there are only comics, so this is a series or a list
 	grid    grid
 	detail  detail
+
+	fetched    time.Time // when the entries were asked for
+	refreshing bool
+	then       func() // to do when a part has arrived
+	marking    *bool  // mark all as read or unread when all parts have arrived
 }
 
 // SetSources adds servers. It must be called before the first call of Layout.
@@ -96,13 +110,21 @@ func (a *App) SetSources(sources []Source, restore, folders bool) {
 		a.servers = append(a.servers, &server{connection: &connection{Source: s}, tab: button{label: s.Name}})
 	}
 	v := a.progress.View()
-	for _, p := range v.Pins {
+	for _, p := range slices.Concat(a.prefs.config.Pins, v.Pins) {
 		a.addPin(p)
+	}
+	if t := a.prefs.config.StartTab; t != "" {
+		v.Tab = t
+		if t != localTab && !slices.ContainsFunc(a.servers, func(s *server) bool { return s.id() == t || s.tab.label == t }) {
+			a.addProblem(problem{fmt.Sprintf("There is no tab %q, which is the start_tab in config.json", t), false})
+		}
 	}
 	if !restore || len(a.servers) == 0 {
 		return
 	}
-	if i := slices.IndexFunc(a.servers, func(s *server) bool { return s.id() == v.Tab }); i >= 0 {
+	if i := slices.IndexFunc(a.servers, func(s *server) bool {
+		return s.id() == v.Tab || (v.Tab != "" && a.prefs.config.StartTab == v.Tab && s.tab.label == v.Tab)
+	}); i >= 0 {
 		a.show(i)
 	} else if !folders {
 		a.show(0)
@@ -111,7 +133,10 @@ func (a *App) SetSources(sources []Source, restore, folders bool) {
 
 // addPin adds a tab. Pins of servers that are not in the config file are kept,
 // but not shown.
-func (a *App) addPin(p progress.Pin) {
+func (a *App) addPin(p settings.Pin) {
+	if slices.ContainsFunc(a.servers, func(s *server) bool { return s.pin.Server == p.Server && s.pin.Page == p.Page }) {
+		return
+	}
 	for _, s := range a.servers {
 		if s.Name == p.Server && !s.pinned() {
 			a.servers = append(a.servers, &server{connection: s.connection, pin: p, tab: button{label: p.Title}})
@@ -126,18 +151,17 @@ func (a *App) togglePin(s *server, f *folder) {
 		return
 	}
 	a.host.Invalidate()
-	v := a.progress.View()
-	is := func(p progress.Pin) bool { return p.Server == s.Name && p.Page == f.page }
-	if !slices.ContainsFunc(v.Pins, is) {
-		p := progress.Pin{Server: s.Name, Title: f.title, Page: f.page}
-		v.Pins = append(slices.Clone(v.Pins), p)
-		a.saveView(v)
+	is := func(p settings.Pin) bool { return p.Server == s.Name && p.Page == f.page }
+	if !a.isPinned(s, f) {
+		p := settings.Pin{Server: s.Name, Title: f.title, Page: f.page}
+		a.changeView(func(v *progress.View) {
+			v.Pins = append(slices.DeleteFunc(slices.Clone(v.Pins), is), p)
+		})
 		a.addPin(p)
 		a.message = "Pinned " + f.title
 		return
 	}
-	v.Pins = slices.DeleteFunc(slices.Clone(v.Pins), is)
-	a.saveView(v)
+	a.changeView(func(v *progress.View) { v.Pins = slices.DeleteFunc(slices.Clone(v.Pins), is) })
 	a.servers = slices.DeleteFunc(a.servers, func(t *server) bool { return t.connection == s.connection && t.pin.Page == f.page })
 	// The tab in use may have moved, or be the one that is gone.
 	at := slices.Index(a.servers, s)
@@ -147,6 +171,9 @@ func (a *App) togglePin(s *server, f *folder) {
 	}
 	a.source = at
 	a.message = "Unpinned " + f.title
+	if slices.ContainsFunc(a.prefs.config.Pins, is) {
+		a.message += " until you quit; it is in config.json"
+	}
 }
 
 func (a *App) isPinned(s *server, f *folder) bool {
@@ -157,19 +184,19 @@ func (a *App) isPinned(s *server, f *folder) bool {
 
 // show switches to a server, or to the local library for -1.
 func (a *App) show(source int) {
-	a.source, a.message = source, ""
+	a.source, a.message, a.upper = source, "", false
 	a.view = viewLibrary
 	if source >= 0 {
 		a.view = viewServer
 	}
 	a.search.SetText("")
 	a.filter()
-	v := a.progress.View()
-	v.Tab = localTab
+	tab := localTab
 	if source >= 0 {
-		v.Tab = a.servers[source].id()
+		tab = a.servers[source].id()
+		a.refresh(a.servers[source])
 	}
-	a.saveView(v)
+	a.changeView(func(v *progress.View) { v.Tab = tab })
 	a.host.Invalidate()
 }
 
@@ -243,6 +270,7 @@ func (a *App) connect(s *server) {
 					a.addProblem(problem{s.Name + ": could not save progress: " + err.Error(), false})
 				})
 			}
+			client.Saved = a.host.Invalidate
 			s.client = client
 		}
 	})
@@ -251,13 +279,13 @@ func (a *App) connect(s *server) {
 // push opens a folder.
 func (a *App) push(s *server, f *folder) {
 	f.ctx, f.cancel = context.WithCancel(a.ctx)
-	f.detail = newDetail(0)
+	f.server, f.detail = s, newDetail(0)
 	s.folders = append(s.folders, f)
 	a.message = ""
 	a.search.SetText("")
 	first := f.load
-	if f.ahead != nil {
-		first = func(ctx context.Context) (*opds.Feed, error) { return s.client.FeedFrom(ctx, f.ahead, f.about.Feed) }
+	if ahead := f.ahead; ahead != nil {
+		first = func(ctx context.Context) (*opds.Feed, error) { return s.client.FeedFrom(ctx, ahead, f.about.Feed) }
 	}
 	a.fetch(f, first)
 	a.host.Invalidate()
@@ -267,6 +295,7 @@ func (a *App) pop(s *server) {
 	last := len(s.folders) - 1
 	s.folders[last].cancel()
 	s.folders = s.folders[:last]
+	a.refresh(s)
 	a.message = ""
 	a.search.SetText("")
 }
@@ -278,7 +307,8 @@ func (a *App) reload(s *server, f *folder) {
 	}
 	f.cancel()
 	f.ctx, f.cancel = context.WithCancel(a.ctx)
-	f.entries, f.next, f.err, f.loading, f.loaded = nil, "", nil, false, false
+	f.entries, f.next, f.err, f.loading, f.loaded, f.refreshing = nil, "", nil, false, false, false
+	s.outdated = true
 	a.message = ""
 	a.fetch(f, f.load)
 }
@@ -286,6 +316,13 @@ func (a *App) reload(s *server, f *folder) {
 // fetch loads the next part of a folder.
 func (a *App) fetch(f *folder, load func(context.Context) (*opds.Feed, error)) {
 	f.loading = true
+	if !f.loaded {
+		f.fetched = time.Now()
+		if f.ahead != nil {
+			f.fetched = f.ahead.Started()
+			f.ahead = nil
+		}
+	}
 	ctx := f.ctx
 	a.async(func() func() {
 		feed, err := load(ctx)
@@ -301,23 +338,23 @@ func (a *App) received(f *folder, feed *opds.Feed, err error) {
 	f.loading, f.err = false, err
 	if err != nil {
 		log.Print(err)
+		f.then, f.marking = nil, nil
 		return
 	}
-	for i := range feed.Entries {
-		e := &feed.Entries[i]
-		if e.Stream == "" || e.Tracks() {
-			continue
-		}
-		if page, ok := a.progress.Page(e.ID()); ok && page > e.Page {
-			e.Page = min(page, e.Pages-1)
-			e.Finished = e.Page == e.Pages-1
-		}
-	}
+	a.addLocal(feed.Entries)
 	f.entries = append(f.entries, feed.Entries...)
 	f.next = feed.Next
 	if len(feed.Entries) == 0 || len(f.entries) > maxListed {
 		f.next = "" // A server could go on forever.
 	}
+	defer func() {
+		if f.marking != nil {
+			a.markFolder(f.server, f, *f.marking)
+		}
+		if f.then != nil {
+			f.then()
+		}
+	}()
 	if f.loaded {
 		return
 	}
@@ -378,12 +415,15 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 	remote := s.client.Open(e)
 	b := newOpenBook(a.ctx, remote, func(page int) error {
 		f.entries[i].Page, f.entries[i].Finished = page, page == e.Pages-1
+		s.saves++
 		remote.Save(page)
 		if e.Tracks() {
 			return nil
 		}
 		return a.progress.Set(e.ID(), page)
 	}, a.host.Invalidate)
+	b.mark = func(read bool) { a.markRemote(s, f, i, read) }
+	b.folder, b.hold = f, func() bool { return f.refreshing }
 	if f.comics { // Else it is a mix, without a next one.
 		b.shelf = &shelf{
 			at:       i,
@@ -403,6 +443,39 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 	f.grid.sel(i)
 	f.detail.grid.sel(i)
 	a.showBook(b, e.Page)
+	if a.source >= 0 && len(s.folders) > 0 && s.folders[len(s.folders)-1] == f {
+		a.refresh(s)
+	}
+}
+
+// markRemote marks comic i of a folder as read or unread, on the server if that
+// keeps the progress.
+func (a *App) markRemote(s *server, f *folder, i int, read bool) {
+	e := &f.entries[i]
+	if e.Stream == "" {
+		return
+	}
+	s.saves++
+	e.Page, e.Finished = -1, read
+	if read {
+		e.Page = e.Pages - 1
+	}
+	a.host.Invalidate()
+	if e.Tracks() {
+		b := s.client.Open(*e)
+		defer b.Close()
+		b.Save(max(e.Page, 0)) // For Kavita, the first page means unread.
+		return
+	}
+	err := error(nil)
+	if read {
+		err = a.progress.Set(e.ID(), e.Page)
+	} else {
+		err = a.progress.Clear(e.ID())
+	}
+	if err != nil {
+		log.Print("could not save progress: ", err)
+	}
 }
 
 func (a *App) layoutServer(gtx layout.Context) {
@@ -414,11 +487,11 @@ func (a *App) layoutServer(gtx layout.Context) {
 	}
 	if !gtx.Focused(&a.search) {
 		for {
-			name, _, ok := pressed(gtx, key.Filter{Name: "R"}, key.Filter{Name: "P"})
+			action, ok := a.in.next(gtx, keys.Refresh, keys.Pin)
 			if !ok {
 				break
 			}
-			if name == "R" {
+			if action == keys.Refresh {
 				a.reload(s, f)
 				continue
 			}
@@ -486,14 +559,30 @@ func (a *App) layoutServer(gtx layout.Context) {
 				return a.centered(gtx, "Nothing here.")
 			}
 			g := &f.grid
+			if len(s.folders) == 1 && !s.pinned() {
+				if h := a.layoutResume(gtx, typing, g, a.serverTiles(s)); h > 0 {
+					defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
+					gtx.Constraints = layout.Exact(gtx.Constraints.Max.Sub(image.Pt(0, h)))
+					if a.view != viewServer || len(s.folders) != 1 {
+						return size
+					}
+				}
+				g.noFocus = a.upper
+			} else {
+				a.upper = false
+			}
 			if f.covers {
 				a.zoomCovers(gtx, g, typing)
 			}
-			opened := g.layout(gtx, a.th, len(f.entries), !typing, func(gtx layout.Context, i int) {
+			opened := g.layout(gtx, a.th, len(f.entries), a.inputIf(!typing && !a.upper), func(gtx layout.Context, i int) {
 				a.entryThumb(gtx, s, f, i)
 			})
 			if f.covers {
 				g.zoomArea(gtx)
+			}
+			if g.edge < 0 && len(s.folders) == 1 && a.resume.cols > 0 && !s.pinned() {
+				a.upper = true
+				a.host.Invalidate()
 			}
 			a.more(s, f, g)
 			a.lookAhead(gtx, s, f)
@@ -518,6 +607,10 @@ func (a *App) folderStatus(f *folder) string {
 	switch {
 	case a.message != "":
 		return a.message
+	case f != nil && f.marking != nil:
+		return "Loading the whole list…"
+	case f != nil && f.server.client.Waiting() > 1:
+		return fmt.Sprintf("Telling the server, %d left", f.server.client.Waiting())
 	case f == nil || !f.loaded:
 		return ""
 	case f.loading:
@@ -617,13 +710,32 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 	next, started, read := nextUnread(len(f.entries), f.state)
 	info := f.about.Info
 	t := detailText{title: info.Title, lines: info.Details(), summary: info.Summary, status: a.folderStatus(f)}
-	if a.message == "" && !f.loading && f.err == nil && f.next == "" {
+	if t.status == fmt.Sprintf("%d entries", len(f.entries)) || t.status == "1 entry" {
 		t.status = readCount(read, len(f.entries))
 	}
 	if !f.loaded {
 		t.status, t.action = "Loading…", "Read" // Else the text would jump.
 	} else if next >= 0 {
 		t.action = readAction(started, read == len(f.entries))
+	}
+	if f.loaded && next >= 0 {
+		a.markAll.label = markLabel("all ", read == len(f.entries))
+		t.buttons = []*button{&a.markAll}
+	}
+	a.markAll.clicked = false
+	marking := false
+	for f.loaded {
+		action, ok := a.in.next(gtx, keys.Mark, keys.MarkAll)
+		if !ok {
+			break
+		}
+		if action == keys.MarkAll {
+			marking = next >= 0
+			continue
+		}
+		if i := f.detail.grid.selected; i < len(f.entries) {
+			a.markRemote(s, f, i, !f.entries[i].Finished)
+		}
 	}
 	open := a.layoutDetail(gtx, &f.detail, t, func(box image.Point) (*pix.Image, error) {
 		// Like that of a local series, the cover is the first page of the first
@@ -647,6 +759,10 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 		return sharper(page, a.serverCover(s, about, box)), err
 	}, len(f.entries), func(gtx layout.Context, i int) { a.entryThumb(gtx, s, f, i) })
 	a.more(s, f, &f.detail.grid)
+	if marking || a.markAll.clicked {
+		a.markFolder(s, f, read != len(f.entries))
+		a.host.Invalidate()
+	}
 	switch {
 	case open >= 0:
 		a.openEntry(s, f, open)
@@ -711,12 +827,12 @@ func (a *App) sourceKeys(gtx layout.Context) {
 		return
 	}
 	for {
-		_, mods, ok := pressed(gtx, key.Filter{Name: key.NameTab, Optional: key.ModShift})
+		action, ok := a.in.next(gtx, keys.NextTab, keys.PreviousTab)
 		if !ok {
 			return
 		}
 		step := 1
-		if mods.Contain(key.ModShift) {
+		if action == keys.PreviousTab {
 			step = len(a.servers)
 		}
 		// The local library is number 0 here.
@@ -787,7 +903,8 @@ func (a *App) backAndTitle(gtx layout.Context, s string) layout.Dimensions {
 func (a *App) closeServers() {
 	for _, s := range a.servers {
 		if s.client != nil {
-			s.client.Close(5 * time.Second)
+			// Marking a long series may take the server a while.
+			s.client.Close(min(5*time.Second+time.Duration(s.client.Waiting())*2*time.Second, 2*time.Minute))
 		}
 	}
 }

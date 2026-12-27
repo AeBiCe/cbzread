@@ -6,16 +6,38 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"syscall"
+	"time"
 )
 
-// Store keeps the last page read, counted from zero, for each comic in a small
-// JSON file. An empty path means nothing is remembered.
+// Record is what is known about a comic that was opened before.
+type Record struct {
+	Page int       `json:"page"` // the last one read, counted from zero
+	Read time.Time `json:"read,omitzero"`
+}
+
+// UnmarshalJSON also takes a plain page number, as older versions wrote.
+func (r *Record) UnmarshalJSON(data []byte) error {
+	*r = Record{}
+	if json.Unmarshal(data, &r.Page) != nil {
+		type plain Record
+		if err := json.Unmarshal(data, (*plain)(r)); err != nil {
+			return err
+		}
+	}
+	r.Page = max(r.Page, 0)
+	return nil
+}
+
+// Store keeps a record for each comic, by its ID, in a small JSON file. An
+// empty path means nothing is remembered.
 type Store struct {
-	path  string
-	pages map[string]int
-	view  View
+	path    string
+	records map[string]Record
+	view    View
 }
 
 // DefaultPath returns where the file lives.
@@ -35,7 +57,7 @@ func DefaultPath() (string, error) {
 func Open(path string) (*Store, error) {
 	s := &Store{path: path, view: readView(path)}
 	var err error
-	s.pages, err = read(path)
+	s.records, err = read(path)
 	if err != nil {
 		// Do not overwrite a file that could not be understood.
 		s.path = ""
@@ -43,49 +65,124 @@ func Open(path string) (*Store, error) {
 	return s, err
 }
 
-func read(path string) (map[string]int, error) {
-	pages := map[string]int{}
+func read(path string) (map[string]Record, error) {
+	records := map[string]Record{}
 	if path == "" {
-		return pages, nil
+		return records, nil
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return pages, nil
+		return records, nil
 	}
 	if err != nil {
-		return pages, err
+		return records, err
 	}
-	if err := json.Unmarshal(data, &pages); err != nil {
-		return map[string]int{}, err
+	if err := json.Unmarshal(data, &records); err != nil {
+		return map[string]Record{}, err
 	}
-	if pages == nil { // The file held "null".
-		pages = map[string]int{}
+	if records == nil { // The file held "null".
+		records = map[string]Record{}
 	}
-	return pages, nil
+	return records, nil
+}
+
+// Get returns what is known about a comic, if it was ever opened.
+func (s *Store) Get(comic string) (Record, bool) {
+	r, ok := s.records[comic]
+	return r, ok
 }
 
 // Page returns the last page read of a comic, if it was ever opened.
 func (s *Store) Page(comic string) (int, bool) {
-	n, ok := s.pages[comic]
-	return max(n, 0), ok
+	r, ok := s.records[comic]
+	return r.Page, ok
 }
 
 // Set records the last page read and saves it.
 func (s *Store) Set(comic string, page int) error {
-	if old, ok := s.pages[comic]; ok && old == page {
+	if old, ok := s.records[comic]; ok && old.Page == page {
 		return nil
 	}
-	s.pages[comic] = page
+	r := Record{page, time.Now().UTC().Truncate(time.Second)}
+	return s.change(func(records map[string]Record) { records[comic] = r })
+}
+
+// Clear forgets comics, so that they count as unread.
+func (s *Store) Clear(comics ...string) error {
+	return s.change(func(records map[string]Record) {
+		for _, c := range comics {
+			delete(records, c)
+		}
+	})
+}
+
+// Finish records that the last page of each comic was read. The map has the
+// number of that page. Comics that were finished before keep their time.
+func (s *Store) Finish(last map[string]int) error {
+	now := time.Now().UTC().Truncate(time.Second)
+	return s.change(func(records map[string]Record) {
+		for c, page := range last {
+			if old, ok := records[c]; !ok || old.Page != page {
+				records[c] = Record{page, now}
+			}
+		}
+	})
+}
+
+// Rename moves records to other IDs, from the keys of ids to its values. A
+// record that is there already is not replaced.
+func (s *Store) Rename(ids map[string]string) error {
+	return s.change(func(records map[string]Record) {
+		for from, to := range ids {
+			r, ok := records[from]
+			if !ok {
+				continue
+			}
+			if _, taken := records[to]; !taken {
+				records[to] = r
+			}
+			delete(records, from)
+		}
+	})
+}
+
+// change applies f to the records in memory and to those in the file. Another
+// window may have saved others there since.
+func (s *Store) change(f func(map[string]Record)) error {
+	f(s.records)
 	if s.path == "" {
 		return nil
 	}
-	// Another window may have saved since, so change only this comic.
-	pages, err := read(s.path)
+	return s.locked(func() error {
+		old, err := read(s.path)
+		if err != nil {
+			return err
+		}
+		records := maps.Clone(old)
+		f(records)
+		if maps.Equal(records, old) {
+			return nil
+		}
+		return writeJSON(s.path, records)
+	})
+}
+
+// locked runs f while no other window changes anything.
+func (s *Store) locked(f func() error) error {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// Closing the folder ends the lock.
+	lock, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
-	pages[comic] = page
-	return writeJSON(s.path, pages)
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return f()
 }
 
 func writeJSON(path string, v any) error {

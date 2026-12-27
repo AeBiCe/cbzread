@@ -5,27 +5,17 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+
+	"cbzread/internal/settings"
 )
 
-// View is how the user last chose to see things.
+// View is what the user has chosen in the program, and how it was left.
 type View struct {
-	Webtoon bool `json:"webtoon"`
-	// Fit is how a page fills the window: "width", "height", or else whole.
-	Fit       string `json:"fit,omitempty"`
-	CoverSize int    `json:"cover_size"` // steps from the normal size
+	settings.Settings
 	// Tab is the last one used, by its ID.
-	Tab  string `json:"tab,omitempty"`
-	Pins []Pin  `json:"pins,omitempty"`
+	Tab string `json:"tab,omitempty"`
 	// Dismissed has the problems that the user does not want to see again.
 	Dismissed []string `json:"dismissed,omitempty"`
-}
-
-// Pin is a page of a server that has its own tab.
-type Pin struct {
-	Server string `json:"server"` // its name in the config file
-	Title  string `json:"title"`
-	// Page is where it is on the server. It must not contain a key.
-	Page string `json:"page"`
 }
 
 func viewPath(path string) string {
@@ -35,29 +25,48 @@ func viewPath(path string) string {
 // readView returns the default view if there is none that can be read. Unlike
 // progress, it is not worth bothering the user about.
 func readView(path string) View {
-	var v View
 	if path == "" {
-		return v
-	}
-	data, err := os.ReadFile(viewPath(path))
-	if err != nil || json.Unmarshal(data, &v) != nil {
 		return View{}
 	}
-	return v
+	data, err := os.ReadFile(viewPath(path))
+	if err != nil {
+		return View{}
+	}
+	var v struct {
+		View
+		// Older versions had these in place of a reading mode.
+		Webtoon  bool `json:"webtoon"`
+		TwoPages bool `json:"two_pages"`
+	}
+	if json.Unmarshal(data, &v) != nil || v.Check() != nil {
+		return View{}
+	}
+	switch {
+	case v.ReadingMode != "":
+	case v.Webtoon:
+		v.ReadingMode = "webtoon"
+	case v.TwoPages:
+		v.ReadingMode = "two-pages"
+	}
+	return v.View
 }
 
-// View returns the view last set, also by an earlier run. Its Pins must not be
-// changed in place.
+// View returns the view last set, also by an earlier run. What it refers to
+// must not be changed.
 func (s *Store) View() View { return s.view }
 
-// SetView records and saves the view.
-func (s *Store) SetView(v View) error {
-	if reflect.DeepEqual(v, s.view) {
+// ChangeView applies f to the view and saves it. Other windows may have saved
+// other changes since, so f is applied to the saved view as well. It must
+// replace what it refers to rather than change that.
+func (s *Store) ChangeView(f func(*View)) error {
+	old := s.view
+	f(&s.view)
+	if s.path == "" || reflect.DeepEqual(old, s.view) {
 		return nil
 	}
-	s.view = v
-	if s.path == "" {
-		return nil
-	}
-	return writeJSON(viewPath(s.path), v)
+	return s.locked(func() error {
+		v := readView(s.path)
+		f(&v)
+		return writeJSON(viewPath(s.path), v)
+	})
 }

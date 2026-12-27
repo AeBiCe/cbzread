@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,7 @@ import (
 	"gioui.org/unit"
 
 	"cbzread/internal/progress"
+	"cbzread/internal/settings"
 )
 
 // makeComic writes a CBZ whose pages have distinct colors.
@@ -51,6 +53,7 @@ func makeComic(t testing.TB, path, info string, pages int, size image.Point) {
 		}
 		f, _ := w.Create(fmt.Sprintf("p%d.jpg", i+1))
 		jpeg.Encode(f, img, nil)
+		io.WriteString(f, filepath.Base(path)) // No two comics are the same.
 	}
 	w.Close()
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
@@ -67,6 +70,7 @@ type driver struct {
 	size   image.Point
 	now    time.Time
 	full   int
+	layout func(layout.Context) // instead of a's
 	quit   int
 }
 
@@ -87,7 +91,11 @@ func newDriver(t *testing.T, roots ...string) *driver {
 func (d *driver) frame() {
 	d.now = d.now.Add(16 * time.Millisecond)
 	d.ops.Reset()
-	d.a.Layout(layout.Context{
+	draw := d.a.Layout
+	if d.layout != nil {
+		draw = d.layout
+	}
+	draw(layout.Context{
 		Ops: &d.ops, Now: d.now, Source: d.router.Source(),
 		Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(d.size),
 	})
@@ -114,6 +122,22 @@ func (d *driver) settle() {
 	d.t.Fatal("never settled")
 }
 
+// settlePicker draws frames until the picker has listed its folder.
+func (d *driver) settlePicker(p *Picker) {
+	d.t.Helper()
+	d.size = image.Pt(760, 600)
+	for range 1000 {
+		d.frame()
+		if !p.loading {
+			d.frame()
+			d.frame()
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	d.t.Fatal("still loading")
+}
+
 func (d *driver) queue(e event.Event) { d.router.Queue(e); d.frame() }
 
 func (d *driver) press(names ...key.Name) {
@@ -123,6 +147,14 @@ func (d *driver) press(names ...key.Name) {
 		d.frame()
 	}
 	d.settle()
+}
+
+// press0 does not wait until everything has loaded.
+func (d *driver) press0(names ...key.Name) {
+	for _, n := range names {
+		d.queue(key.Event{Name: n, State: key.Press})
+		d.frame()
+	}
 }
 
 func (d *driver) click(x, y float32) {
@@ -501,7 +533,7 @@ func TestWebtoon(t *testing.T) {
 	d := newDriver(t, p)
 	d.settle()
 	d.want("a single comic opens itself", viewComic, 0)
-	d.press(key.NameReturn, "2")
+	d.press(key.NameReturn, "3")
 	d.want("start", viewReader, 0)
 	d.shot("webtoon-top")
 	r := &d.a.reader
@@ -542,7 +574,7 @@ func TestWebtoon(t *testing.T) {
 	d.press("1")
 	d.want("back to pages", viewReader, 2)
 	d.shot("tall-page")
-	d.press("2", key.NameEnd)
+	d.press("3", key.NameEnd)
 	d.want("end", viewReader, 5)
 	d.press(key.NameUpArrow, key.NameUpArrow, key.NameUpArrow, key.NameUpArrow)
 	d.want("scroll up", viewReader, 4)
@@ -590,7 +622,7 @@ func TestPane(t *testing.T) {
 
 	// The strip must keep its place when it gets narrower.
 	d.size.X = 900
-	d.press("2", key.NameF9)
+	d.press("3", key.NameF9)
 	d.want("webtoon, closed", viewReader, 2)
 	d.press(key.NameSpace)
 	place := func() float32 {
@@ -669,7 +701,7 @@ func TestVimKeys(t *testing.T) {
 	d.want("gg in the reader", viewReader, 0)
 	d.chord(key.ModCtrl, "F")
 	d.want("Ctrl+F in the reader", viewReader, 1)
-	d.press("2")
+	d.press("3")
 	d.chord(key.ModCtrl, "D")
 	if got := d.a.reader.strip.Position.Offset; got != 400 {
 		t.Errorf("Ctrl+D scrolled %d px", got)
@@ -749,12 +781,12 @@ func TestCoverSize(t *testing.T) {
 	for range 12 {
 		d.press("-")
 	}
-	want("smallest", minLevel, 8)
+	want("smallest", settings.MinCoverSize, 8)
 	d.shot("library-small")
 	for range 12 {
 		d.press("+")
 	}
-	want("largest", maxLevel, 2)
+	want("largest", settings.MaxCoverSize, 2)
 	pos := g.list.Position
 	if row := g.selected / g.cols; g.selected != 29 || row < pos.First || row >= pos.First+pos.Count {
 		t.Errorf("selected %d, showing %v", g.selected, pos)
@@ -764,7 +796,7 @@ func TestCoverSize(t *testing.T) {
 	d.press("+")
 
 	// It is remembered, and clicks still reach the covers.
-	if got := d.a.progress.View().CoverSize; got != 1 {
+	if got := *d.a.progress.View().CoverSize; got != 1 {
 		t.Errorf("remembered %d", got)
 	}
 	d.press(key.NameHome)
@@ -778,12 +810,12 @@ func TestCoverSize(t *testing.T) {
 
 func TestModeIsKept(t *testing.T) {
 	d := openReader(t)
-	d.press("2", "Q", "Q", key.NameRightArrow, key.NameReturn, key.NameReturn)
+	d.press("3", "Q", "Q", key.NameRightArrow, key.NameReturn, key.NameReturn)
 	d.want("another comic", viewReader, 0)
 	if d.a.reader.mode != webtoon {
 		t.Error("webtoon mode was forgotten")
 	}
-	if !d.a.progress.View().Webtoon {
+	if d.a.progress.View().ReadingMode != "webtoon" {
 		t.Error("webtoon mode was not saved")
 	}
 	d.press("1", "Q", "Q", key.NameReturn, key.NameReturn)
@@ -840,7 +872,7 @@ func TestNextIssue(t *testing.T) {
 	}
 
 	// In webtoon mode the button waits for the end as well.
-	d.press(key.NameHome, key.NameReturn, key.NameReturn, "2", key.NameReturn)
+	d.press(key.NameHome, key.NameReturn, key.NameReturn, "3", key.NameReturn)
 	number("webtoon, before the end", "1")
 	d.press(key.NameEnd, key.NameSpace, key.NameSpace)
 	d.settle()

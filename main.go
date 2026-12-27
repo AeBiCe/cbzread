@@ -14,6 +14,7 @@ import (
 	"cbzread/internal/config"
 	"cbzread/internal/opds"
 	"cbzread/internal/progress"
+	"cbzread/internal/theme"
 	"cbzread/internal/ui"
 )
 
@@ -75,6 +76,31 @@ func sources(cfg config.Config) []ui.Source {
 	return all
 }
 
+// themes reads tinty's scheme and the one in the settings, if there are any.
+func themes(name string) (s ui.Schemes, wrong []string) {
+	tinty := theme.FindTinty()
+	p, err := tinty.Current()
+	if err == nil {
+		s.Tinty = &p
+	}
+	switch {
+	case name == "" || name == "default" || name == "light":
+		return s, nil
+	case name == "tinty":
+	case theme.IsScheme(name):
+		p, err = tinty.Scheme(name)
+		s.Config = &p
+	default:
+		p, err = theme.Load(name)
+		s.Config = &p
+	}
+	if err != nil {
+		s.Config = nil
+		wrong = append(wrong, "Cannot use the theme in config.json: "+err.Error())
+	}
+	return s, wrong
+}
+
 func openProgress() *progress.Store {
 	path, err := progress.DefaultPath()
 	if err != nil {
@@ -104,8 +130,9 @@ func run(roots []string, empty string, cfg config.Config, store *progress.Store)
 		Quit: func() { w.Perform(system.ActionClose) },
 	})
 	defer u.Close()
+	schemes, wrong := themes(cfg.Theme)
+	u.Configure(cfg.Settings, schemes, wrong)
 	u.SetSources(sources(cfg), flag.NArg() == 0, len(roots) > 0)
-	u.Blur, u.SharpOnHover = cfg.BlurThumbnails, cfg.SharpOnHover
 	var ops op.Ops
 	for {
 		switch e := w.Event().(type) {

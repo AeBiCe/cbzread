@@ -20,20 +20,9 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"cbzread/internal/keys"
 	"cbzread/internal/pix"
-)
-
-var (
-	colBg     = color.NRGBA{R: 0x18, G: 0x18, B: 0x1b, A: 0xff}
-	colPanel  = color.NRGBA{R: 0x27, G: 0x27, B: 0x2a, A: 0xff}
-	colHover  = color.NRGBA{R: 0x3f, G: 0x3f, B: 0x46, A: 0xff}
-	colWhite  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	colText   = color.NRGBA{R: 0xe4, G: 0xe4, B: 0xe7, A: 0xff}
-	colDim    = color.NRGBA{R: 0xa1, G: 0xa1, B: 0xaa, A: 0xff}
-	colAccent = color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff}
-
-	colSelection   = color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0x60}
-	colAccentHover = color.NRGBA{R: 0xfb, G: 0xbf, B: 0x24, A: 0xff}
+	"cbzread/internal/settings"
 )
 
 const (
@@ -78,7 +67,7 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	l.MaxLines = 1
 	inset := layout.Inset{Top: 6, Bottom: 6, Left: 14, Right: 14}
 	if b.primary {
-		l.TextSize, l.Color, l.Font.Weight = 16, colBg, font.Bold
+		l.TextSize, l.Color, l.Font.Weight = 16, colOnAccent, font.Bold
 		inset = layout.Inset{Top: 10, Bottom: 10, Left: 28, Right: 28}
 	}
 	dims := inset.Layout(gtx, l.Layout)
@@ -226,10 +215,13 @@ type grid struct {
 	pressed  int              // the cell where the button went down, plus one, or 0
 	pressAt  f32.Point        // in the grid
 	selected int
-	touched  bool // the user has moved the selection
-	reveal   bool // scroll to the selection in the next frame
-	tiles    bool // cells have only text and are low
-	vim      vim
+	touched  bool    // the user has moved the selection
+	reveal   bool    // scroll to the selection in the next frame
+	width    unit.Dp // of a cell; 0 means that it depends on level
+	edge     int     // -1 or 1 if the user moved past the first or last row in this frame
+	noFocus  bool    // the keyboard is elsewhere, so do not show the selection
+	tiles    bool    // cells have only text and are low
+	height   unit.Dp // of a cell; 0 means that it depends on the above
 
 	// level is the size of the thumbnails, in steps from the normal size.
 	level int
@@ -244,11 +236,9 @@ func (g *grid) sel(i int) {
 	g.selected, g.touched, g.reveal = i, true, true
 }
 
-const (
-	minLevel, maxLevel = -2, 5 // about 100 to 490 dp wide
-)
-
-func (g *grid) zoom(level int) { g.level = min(max(level, minLevel), maxLevel) }
+func (g *grid) zoom(level int) {
+	g.level = min(max(level, settings.MinCoverSize), settings.MaxCoverSize)
+}
 
 // zoomInput handles Ctrl with the mouse wheel. To get at that, it has to take
 // all other scrolling too, and pass it on to the list. zoomArea must follow
@@ -293,6 +283,9 @@ func (g *grid) columns(gtx layout.Context) (cell, cols, left int) {
 	view := gtx.Constraints.Max.X
 	thumb := float64(thumbW) * math.Pow(zoomStep, float64(g.level))
 	cell = max(min(gtx.Dp(unit.Dp(thumb)+2*gap), view), 1)
+	if g.width > 0 {
+		cell = max(min(gtx.Dp(g.width), view), 1)
+	}
 	cols = max(view/cell, 1)
 	return cell, cols, (view - cols*cell) / 2
 }
@@ -312,9 +305,9 @@ func (g *grid) keepPlace(cols int, size image.Point) {
 }
 
 // layout draws n cells and returns the cell the user opened, or -1. It uses the
-// keyboard only if keys is set.
-func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, keys bool, cell func(gtx layout.Context, i int)) int {
-	g.list.Axis = layout.Vertical
+// keyboard only if in is not nil.
+func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInput, cell func(gtx layout.Context, i int)) int {
+	g.list.Axis, g.edge = layout.Vertical, 0
 	for len(g.clicks) < n {
 		g.clicks = append(g.clicks, new(gesture.Click))
 	}
@@ -331,6 +324,9 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, keys bool, 
 	if g.tiles {
 		size.Y = gtx.Dp(100)
 	}
+	if g.height > 0 {
+		size.Y = gtx.Dp(g.height)
+	}
 	g.keepPlace(cols, size)
 	open := -1
 	if n == 0 {
@@ -339,45 +335,43 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, keys bool, 
 
 	page := max(view.Y/size.Y, 1) * cols
 	half := max(view.Y/size.Y/2, 1) * cols
-	for keys {
-		name, mods, ok := pressed(gtx, vimFilters(
-			key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow},
-			key.Filter{Name: key.NameUpArrow}, key.Filter{Name: key.NameDownArrow},
-			key.Filter{Name: "H"}, key.Filter{Name: "J"}, key.Filter{Name: "K"}, key.Filter{Name: "L"},
-			key.Filter{Name: key.NamePageUp}, key.Filter{Name: key.NamePageDown},
-			key.Filter{Name: key.NameHome}, key.Filter{Name: key.NameEnd},
-			key.Filter{Name: "0"}, key.Filter{Name: "$", Optional: key.ModShift},
-			key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter})...)
+	for in != nil {
+		action, ok := in.next(gtx, keys.Left, keys.Right, keys.Up, keys.Down, keys.PageUp, keys.PageDown,
+			keys.HalfUp, keys.HalfDown, keys.First, keys.Last, keys.RowStart, keys.RowEnd, keys.Select)
 		if !ok {
 			break
 		}
 		to := g.selected
-		switch g.vim.translate(gtx.Now, name, mods) {
-		case "":
-			continue
-		case key.NameLeftArrow, "H":
+		switch action {
+		case keys.Left:
 			to--
-		case key.NameRightArrow, "L":
+		case keys.Right:
 			to++
-		case key.NameUpArrow, "K":
+		case keys.Up:
+			if to < cols {
+				g.edge = -1
+			}
 			to -= cols
-		case key.NameDownArrow, "J":
+		case keys.Down:
+			if to/cols == (n-1)/cols {
+				g.edge = 1
+			}
 			to += cols
-		case key.NamePageUp:
+		case keys.PageUp:
 			to -= page
-		case key.NamePageDown:
+		case keys.PageDown:
 			to += page
-		case halfUp:
+		case keys.HalfUp:
 			to -= half
-		case halfDown:
+		case keys.HalfDown:
 			to += half
-		case "0":
+		case keys.RowStart:
 			to -= to % cols
-		case "$":
+		case keys.RowEnd:
 			to += cols - 1 - to%cols
-		case key.NameHome:
+		case keys.First:
 			to = 0
-		case key.NameEnd:
+		case keys.Last:
 			to = n - 1
 		default:
 			open = g.selected
@@ -421,7 +415,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, keys bool, 
 			}
 			at := op.Offset(image.Pt(left+col*size.X, 0)).Push(gtx.Ops)
 			area := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(8)).Push(gtx.Ops)
-			if i == g.selected || g.clicks[i].Hovered() {
+			if (i == g.selected && !g.noFocus) || g.clicks[i].Hovered() {
 				paint.Fill(gtx.Ops, colHover)
 			}
 			pointer.CursorPointer.Add(gtx.Ops)
