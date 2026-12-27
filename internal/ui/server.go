@@ -121,20 +121,98 @@ func (a *App) SetSources(sources []Source, restore, folders bool) {
 	}
 	if t := a.prefs.config.StartTab; t != "" {
 		v.Tab = t
-		if t != localTab && !slices.ContainsFunc(a.servers, func(s *server) bool { return s.id() == t || s.tab.label == t }) {
+		if _, ok := a.findTab(t); !ok {
 			a.addProblem(problem{fmt.Sprintf("There is no tab %q, which is the start_tab in config.json", t), false})
+		}
+	}
+	for _, t := range a.prefs.config.HiddenTabs {
+		if _, ok := a.findTab(t); !ok {
+			a.addProblem(problem{fmt.Sprintf("There is no tab %q, which is one of the hidden_tabs in config.json", t), false})
 		}
 	}
 	if !restore || len(a.servers) == 0 {
 		return
 	}
-	if i := slices.IndexFunc(a.servers, func(s *server) bool {
-		return s.id() == v.Tab || (v.Tab != "" && a.prefs.config.StartTab == v.Tab && s.tab.label == v.Tab)
-	}); i >= 0 {
-		a.show(i)
-	} else if !folders {
-		a.show(0)
+	first := -1
+	if !folders {
+		first = 0
 	}
+	at, _ := a.findTab(v.Tab)
+	at = max(at, first)
+	for i := first; a.isHidden(at) && i < len(a.servers); i++ {
+		if !a.isHidden(i) {
+			at = i
+		}
+	}
+	if at >= 0 {
+		a.show(at)
+	}
+}
+
+// tab returns the button of a tab. Tabs go by their index in servers, or -1 for
+// the local library.
+func (a *App) tab(i int) *button {
+	if i < 0 {
+		return &a.local
+	}
+	return &a.servers[i].tab
+}
+
+func (a *App) tabID(i int) string {
+	if i < 0 {
+		return localTab
+	}
+	return a.servers[i].id()
+}
+
+// findTab finds a tab by its ID or else by its name.
+func (a *App) findTab(name string) (int, bool) {
+	for _, of := range []func(int) string{a.tabID, func(i int) string { return a.tab(i).label }} {
+		for i := -1; i < len(a.servers); i++ {
+			if of(i) == name {
+				return i, true
+			}
+		}
+	}
+	return -1, false
+}
+
+func (a *App) isHidden(i int) bool {
+	return slices.ContainsFunc(a.prefs.HiddenTabs, func(name string) bool {
+		return name == a.tabID(i) || name == a.tab(i).label
+	})
+}
+
+// shownTabs returns those that are not hidden. The one in use is always there.
+func (a *App) shownTabs() []int {
+	var tabs []int
+	for i := -1; i < len(a.servers); i++ {
+		if i == a.source || !a.isHidden(i) {
+			tabs = append(tabs, i)
+		}
+	}
+	return tabs
+}
+
+func (a *App) hideTab(i int, hide bool) {
+	id, label := a.tabID(i), a.tab(i).label
+	if hide {
+		others := slices.DeleteFunc(a.shownTabs(), func(t int) bool { return t == i || a.isHidden(t) })
+		if len(others) == 0 {
+			a.panel.message = "One tab has to stay"
+			return
+		}
+		if i == a.source && a.atTop() { // Else it goes away once the user leaves it.
+			a.show(others[0])
+		}
+	}
+	a.panel.message = ""
+	a.choose(func(s *settings.Settings) {
+		s.HiddenTabs = slices.DeleteFunc(slices.Clone(s.HiddenTabs), func(name string) bool { return name == id || name == label })
+		if hide {
+			s.HiddenTabs = append(s.HiddenTabs, id)
+		}
+	})
 }
 
 // addPin adds a tab. Pins of servers that are not in the config file are kept,
@@ -164,6 +242,9 @@ func (a *App) togglePin(s *server, f *folder) {
 			v.Pins = append(slices.DeleteFunc(slices.Clone(v.Pins), is), p)
 		})
 		a.addPin(p)
+		if i, ok := a.findTab(p.Server + ": " + p.Page); ok && a.isHidden(i) {
+			a.hideTab(i, false)
+		}
 		a.message = "Pinned " + f.title
 		return
 	}
@@ -197,9 +278,8 @@ func (a *App) show(source int) {
 	}
 	a.search.SetText("")
 	a.filter()
-	tab := localTab
+	tab := a.tabID(source)
 	if source >= 0 {
-		tab = a.servers[source].id()
 		a.refresh(a.servers[source])
 	}
 	a.changeView(func(v *progress.View) { v.Tab = tab })
@@ -836,12 +916,13 @@ func (a *App) sourceKeys(gtx layout.Context) {
 		if !ok {
 			return
 		}
-		step := 1
+		tabs, step := a.shownTabs(), 1
 		if action == keys.PreviousTab {
-			step = len(a.servers)
+			step = len(tabs) - 1
 		}
-		// The local library is number 0 here.
-		a.show((a.source+1+step)%(len(a.servers)+1) - 1)
+		if len(tabs) > 1 {
+			a.show(tabs[(slices.Index(tabs, a.source)+step)%len(tabs)])
+		}
 	}
 }
 
@@ -850,13 +931,14 @@ func (a *App) tabs(gtx layout.Context) layout.Dimensions {
 	if len(a.servers) == 0 {
 		return a.title(gtx, "Library")
 	}
-	buttons := []*button{&a.local}
-	for _, s := range a.servers {
-		buttons = append(buttons, &s.tab)
+	tabs := a.shownTabs()
+	if len(tabs) == 1 {
+		return a.title(gtx, a.tab(tabs[0]).label)
 	}
 	var row []layout.FlexChild
-	for i, b := range buttons {
-		b.active = i-1 == a.source
+	for _, i := range tabs {
+		b := a.tab(i)
+		b.active = i == a.source
 		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return b.layout(gtx, a.th)
@@ -864,9 +946,10 @@ func (a *App) tabs(gtx layout.Context) layout.Dimensions {
 		}))
 	}
 	dims := layout.Flex{}.Layout(gtx, row...)
-	for i, b := range buttons {
-		if b.clicked && !b.active {
-			a.show(i - 1)
+	for _, i := range tabs {
+		if b := a.tab(i); b.clicked && !b.active {
+			a.show(i)
+			break
 		}
 	}
 	return dims

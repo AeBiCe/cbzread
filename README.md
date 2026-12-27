@@ -34,6 +34,7 @@ last until you quit.
       "blur_thumbnails": true,
       "sharp_on_hover": true,
       "start_tab": "Kavita",
+      "hidden_tabs": ["local"],
       "keys": {"next_issue": ["x", "Ctrl+Right"], "blur": []},
       "pins": [{"server": "Kavita", "title": "Comics", "page": "/api/opds/{key0}/libraries/1"}]
     }
@@ -48,6 +49,7 @@ last until you quit.
 | `blur_thumbnails` | Whether unread pages are blurred on a comic's page; `true` unless set |
 | `sharp_on_hover` | Whether the one under the mouse pointer is sharp anyway |
 | `start_tab` | `local`, or the name of a server or pinned tab; otherwise the one last used |
+| `hidden_tabs` | Tabs to leave out at the top: `local`, or names of servers or pinned tabs |
 | `keys` | Keys by action, see [Keys](#keys) |
 | `pins` | Pages of a server with their own tab; copy them from `view.json` after pinning them with `p` |
 

@@ -332,12 +332,22 @@ func (a *App) settingsRows() []settingsRow {
 			{"Larger", size > 0, func() { a.setCoverSize(size + 1) }},
 		}},
 		{"Rounded corners", note(s.config.RoundedCorners != nil, ""), onOff(rounded, a.setRounded)},
+	}
+	if len(a.servers) > 0 {
+		var tabs []chip
+		for i := -1; i < len(a.servers); i++ {
+			hidden := a.isHidden(i)
+			tabs = append(tabs, chip{a.tab(i).label, !hidden, func() { a.hideTab(i, !hidden) }})
+		}
+		rows = append(rows, settingsRow{"Tabs at the top", note(s.config.HiddenTabs != nil, "Select one to show or hide it"), tabs})
+	}
+	rows = append(rows, []settingsRow{
 		{title: "Reading"},
 		{"Pages", note(s.config.ReadingMode != "", ""), modeChips},
 		{"Fit", note(s.config.Fit != "", "Not for webtoons"), fitChips},
 		{"Blur the thumbnails of unread pages", note(s.config.BlurThumbnails != nil, ""), onOff(a.Blur, a.setBlur)},
 		{"But not the one under the pointer", note(s.config.SharpOnHover != nil, ""), onOff(a.SharpOnHover, a.setSharp)},
-	}
+	}...)
 	for _, g := range keys.Groups {
 		rows = append(rows, settingsRow{title: "Keys: " + strings.ToLower(g.Name[:1]) + g.Name[1:], note: "Select a key to remove it"})
 		for _, i := range g.Actions {

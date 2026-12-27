@@ -26,9 +26,11 @@ type Settings struct {
 	// or the path of a scheme.
 	Theme string `json:"theme,omitempty"`
 	// RoundedCorners is on unless turned off.
-	RoundedCorners *bool         `json:"rounded_corners,omitempty"`
-	Keys           keys.Bindings `json:"keys,omitempty"`
-	Pins           []Pin         `json:"pins,omitempty"`
+	RoundedCorners *bool `json:"rounded_corners,omitempty"`
+	// HiddenTabs are left out at the top: "local", or names of servers or pins.
+	HiddenTabs []string      `json:"hidden_tabs,omitempty"`
+	Keys       keys.Bindings `json:"keys,omitempty"`
+	Pins       []Pin         `json:"pins,omitempty"`
 	// StartTab is "local" or the name of a server. Without it, the tab last used
 	// is shown.
 	StartTab string `json:"start_tab,omitempty"`
@@ -74,6 +76,10 @@ func (s Settings) Check() error {
 // Over returns s with whatever it leaves out taken from below. Keys and pins
 // are not included, because those are combined.
 func (s Settings) Over(below Settings) Settings {
+	hidden := s.HiddenTabs
+	if hidden == nil {
+		hidden = below.HiddenTabs
+	}
 	return Settings{
 		ReadingMode:    cmp.Or(s.ReadingMode, below.ReadingMode),
 		Fit:            cmp.Or(s.Fit, below.Fit),
@@ -82,5 +88,6 @@ func (s Settings) Over(below Settings) Settings {
 		SharpOnHover:   cmp.Or(s.SharpOnHover, below.SharpOnHover),
 		Theme:          cmp.Or(s.Theme, below.Theme),
 		RoundedCorners: cmp.Or(s.RoundedCorners, below.RoundedCorners),
+		HiddenTabs:     hidden,
 	}
 }
