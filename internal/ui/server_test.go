@@ -155,11 +155,15 @@ func (k *fakeKavita) want(t *testing.T, what string, d *driver, chapter, pages i
 	}
 }
 
+func (k *fakeKavita) source() Source {
+	return Source{Name: "Kavita", Open: func() (*opds.Client, error) {
+		return opds.New(k.URL+"/api/opds/SECRETKEY", true)
+	}}
+}
+
 func openKavita(t *testing.T, k *fakeKavita, roots ...string) *driver {
 	d := newDriver(t, roots...)
-	d.a.SetSources([]Source{{Name: "Kavita", Open: func() (*opds.Client, error) {
-		return opds.New(k.URL+"/api/opds/SECRETKEY", true)
-	}}}, true, len(roots) > 0)
+	d.a.SetSources([]Source{k.source()}, true, len(roots) > 0)
 	d.settle()
 	return d
 }

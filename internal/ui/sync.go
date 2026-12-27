@@ -134,7 +134,10 @@ func (a *App) serverTiles(s *server) []resumeTile {
 		s.resume, s.outdated = &folder{server: s}, true
 	}
 	if (s.outdated || s.resumeSaves != s.saves) && !s.resuming && root.loaded && s.client.Waiting() == 0 {
-		a.fetchUnfinished(s, root)
+		if !s.pinned() {
+			s.lists = unfinishedLists(root.entries)
+		}
+		a.fetchUnfinished(s)
 	}
 	var tiles []resumeTile
 	for _, e := range s.resume.entries {
@@ -156,19 +159,34 @@ func (a *App) serverTiles(s *server) []resumeTile {
 	return tiles
 }
 
-func (a *App) fetchUnfinished(s *server, root *folder) {
-	var addresses []string
-	for _, e := range root.entries {
+// unfinishedLists finds the lists of what the user is in the middle of among the
+// entries of a server's first page. It never returns nil.
+func unfinishedLists(entries []opds.Entry) []string {
+	addresses := []string{}
+	for _, e := range entries {
 		if e.IsUnfinished() && len(addresses) < 3 {
 			addresses = append(addresses, e.Feed)
 		}
 	}
+	return addresses
+}
+
+func (a *App) fetchUnfinished(s *server) {
 	s.outdated, s.resumeSaves, s.resumeAt = false, s.saves, time.Now()
-	if len(addresses) == 0 {
+	addresses := s.lists
+	if addresses != nil && len(addresses) == 0 {
 		return
 	}
 	s.resuming = true
 	a.async(func() func() {
+		if addresses == nil { // A pin was opened before the server's first page.
+			first, err := s.client.Feed(a.ctx, s.client.Root())
+			if err != nil {
+				log.Print(err)
+				return func() { s.resuming = false }
+			}
+			addresses = unfinishedLists(first.Entries)
+		}
 		var all []opds.Entry
 		ok := false
 		for _, address := range addresses {
@@ -185,7 +203,7 @@ func (a *App) fetchUnfinished(s *server, root *folder) {
 			}
 		}
 		return func() {
-			s.resuming = false
+			s.resuming, s.lists = false, addresses
 			if ok {
 				s.resume = &folder{entries: all, server: s}
 			}

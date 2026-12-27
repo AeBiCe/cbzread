@@ -96,6 +96,7 @@ last seconds. So you can go on where you stopped on your phone. For any other pa
 
 The top row of a server's first page has what to continue with, if the server
 lists that. In Kavita this is "On Deck", which has to be on your dashboard there.
+Pinned tabs have the same row, with what you are reading anywhere on that server.
 
 Marking a whole series sends Kavita one request for each issue, which can take a
 while for a long one. cbzread shows how many are left, and waits up to two minutes

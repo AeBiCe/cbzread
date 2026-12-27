@@ -44,12 +44,6 @@ type server struct {
 	likely      string // the address that the user may open next
 	likelySince time.Time
 	ahead       *opds.Ahead
-
-	resume      *folder // what the server says the user is in the middle of
-	outdated    bool    // that has to be fetched again
-	resuming    bool    // it is being fetched
-	resumeAt    time.Time
-	resumeSaves int // the value of saves when it was fetched
 }
 
 // connection is shared by the tabs of one server.
@@ -59,6 +53,13 @@ type connection struct {
 	opening bool
 	err     error
 	saves   int // how often progress was changed here
+
+	resume      *folder  // what the server says the user is in the middle of
+	lists       []string // the addresses that tell; nil if not known yet
+	outdated    bool     // resume has to be fetched again
+	resuming    bool     // it is being fetched
+	resumeAt    time.Time
+	resumeSaves int // the value of saves when it was fetched
 }
 
 func (s *server) pinned() bool { return s.pin != settings.Pin{} }
@@ -69,6 +70,12 @@ func (s *server) id() string {
 		return s.Name + ": " + s.pin.Page
 	}
 	return s.Name
+}
+
+// canResume reports whether to show what to continue with: on the first page of
+// a tab, unless that is a pin of just this.
+func (s *server) canResume() bool {
+	return len(s.folders) == 1 && !opds.Entry{Feed: s.pin.Page}.IsUnfinished()
 }
 
 const localTab = "local"
@@ -308,7 +315,7 @@ func (a *App) reload(s *server, f *folder) {
 	f.cancel()
 	f.ctx, f.cancel = context.WithCancel(a.ctx)
 	f.entries, f.next, f.err, f.loading, f.loaded, f.refreshing = nil, "", nil, false, false, false
-	s.outdated = true
+	s.outdated, s.lists = true, nil
 	a.message = ""
 	a.fetch(f, f.load)
 }
@@ -559,7 +566,7 @@ func (a *App) layoutServer(gtx layout.Context) {
 				return a.centered(gtx, "Nothing here.")
 			}
 			g := &f.grid
-			if len(s.folders) == 1 && !s.pinned() {
+			if s.canResume() {
 				if h := a.layoutResume(gtx, typing, g, a.serverTiles(s)); h > 0 {
 					defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
 					gtx.Constraints = layout.Exact(gtx.Constraints.Max.Sub(image.Pt(0, h)))
@@ -580,7 +587,7 @@ func (a *App) layoutServer(gtx layout.Context) {
 			if f.covers {
 				g.zoomArea(gtx)
 			}
-			if g.edge < 0 && len(s.folders) == 1 && a.resume.cols > 0 && !s.pinned() {
+			if g.edge < 0 && a.resume.cols > 0 && s.canResume() {
 				a.upper = true
 				a.host.Invalidate()
 			}
