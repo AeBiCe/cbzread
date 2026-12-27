@@ -111,10 +111,11 @@ func (d *driver) settle() {
 		d.a.mu.Lock()
 		scanning := d.a.scanning
 		d.a.mu.Unlock()
-		if !scanning && d.a.pending.Load() == 0 && d.a.cache.Idle() && !d.a.reader.glideX.moving() && !d.a.reader.glideY.moving() {
+		saving := slices.ContainsFunc(d.a.servers, func(s *server) bool { return s.client != nil && s.client.Waiting() > 0 })
+		if !scanning && !saving && d.a.pending.Load() == 0 && d.a.cache.Idle() && !d.a.reader.glideX.moving() && !d.a.reader.glideY.moving() {
 			d.frame()
 			d.frame()
-			if d.a.cache.Idle() {
+			if d.a.cache.Idle() && d.a.pending.Load() == 0 {
 				return
 			}
 		}
