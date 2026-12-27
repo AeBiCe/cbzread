@@ -30,6 +30,7 @@ last until you quit.
       "reading_mode": "two-pages",
       "fit": "width",
       "cover_size": 1,
+      "rounded_corners": false,
       "blur_thumbnails": true,
       "sharp_on_hover": true,
       "start_tab": "Kavita",
@@ -43,6 +44,7 @@ last until you quit.
 | `reading_mode` | `one-page`, `two-pages` or `webtoon` |
 | `fit` | `page`, `width` or `height` |
 | `cover_size` | From -2 to 5; 0 is normal |
+| `rounded_corners` | Whether buttons and the like have round corners; `true` unless set |
 | `blur_thumbnails` | Whether unread pages are blurred on a comic's page; `true` unless set |
 | `sharp_on_hover` | Whether the one under the mouse pointer is sharp anyway |
 | `start_tab` | `local`, or the name of a server or pinned tab; otherwise the one last used |

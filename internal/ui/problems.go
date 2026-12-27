@@ -69,7 +69,7 @@ func (a *App) layoutProblems(gtx layout.Context) {
 		a.problemList.Position.BeforeEnd = true
 	}
 	a.withHeader(gtx, "Problems", "", []*button{&a.back, &a.dismiss}, func(gtx layout.Context) {
-		material.List(a.th, &a.problemList).Layout(gtx, len(a.problems), func(gtx layout.Context, i int) layout.Dimensions {
+		scrolling(a.th, &a.problemList).Layout(gtx, len(a.problems), func(gtx layout.Context, i int) layout.Dimensions {
 			return layout.Inset{Top: 8, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return material.Label(a.th, 15, a.problems[i].text).Layout(gtx)
 			})

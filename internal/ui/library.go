@@ -293,7 +293,7 @@ func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hin
 		return e.Layout(gtx)
 	})
 	call := macro.Stop()
-	shape := clip.UniformRRect(image.Rectangle{Max: dims.Size}, gtx.Dp(6))
+	shape := corners(gtx, image.Rectangle{Max: dims.Size}, 6)
 	fillShape(gtx, shape.Op(gtx.Ops), colPanel)
 	if typing {
 		paint.FillShape(gtx.Ops, colAccent, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())

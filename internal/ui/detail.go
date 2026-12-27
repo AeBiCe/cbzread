@@ -148,7 +148,7 @@ func (a *App) layoutText(gtx layout.Context, d *detail, text detailText) {
 		return
 	}
 	within(gtx, below, func(gtx layout.Context) {
-		list := material.List(a.th, &d.summary)
+		list := scrolling(a.th, &d.summary)
 		list.AnchorStrategy = material.Overlay
 		list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 			l := material.Label(a.th, 14, text.summary)

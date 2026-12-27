@@ -24,9 +24,11 @@ type Settings struct {
 	SharpOnHover *bool `json:"sharp_on_hover,omitempty"`
 	// Theme is "default", "light", "tinty", the name of one of tinty's schemes,
 	// or the path of a scheme.
-	Theme string        `json:"theme,omitempty"`
-	Keys  keys.Bindings `json:"keys,omitempty"`
-	Pins  []Pin         `json:"pins,omitempty"`
+	Theme string `json:"theme,omitempty"`
+	// RoundedCorners is on unless turned off.
+	RoundedCorners *bool         `json:"rounded_corners,omitempty"`
+	Keys           keys.Bindings `json:"keys,omitempty"`
+	Pins           []Pin         `json:"pins,omitempty"`
 	// StartTab is "local" or the name of a server. Without it, the tab last used
 	// is shown.
 	StartTab string `json:"start_tab,omitempty"`
@@ -79,5 +81,6 @@ func (s Settings) Over(below Settings) Settings {
 		BlurThumbnails: cmp.Or(s.BlurThumbnails, below.BlurThumbnails),
 		SharpOnHover:   cmp.Or(s.SharpOnHover, below.SharpOnHover),
 		Theme:          cmp.Or(s.Theme, below.Theme),
+		RoundedCorners: cmp.Or(s.RoundedCorners, below.RoundedCorners),
 	}
 }

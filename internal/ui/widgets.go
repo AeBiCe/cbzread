@@ -85,7 +85,7 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		b.icon(gtx, center(image.Pt(gtx.Dp(20), gtx.Dp(20)), image.Rectangle{Max: dims.Size}), colText)
 		call = macro.Stop()
 	}
-	defer clip.UniformRRect(image.Rectangle{Max: dims.Size}, gtx.Dp(6)).Push(gtx.Ops).Pop()
+	defer corners(gtx, image.Rectangle{Max: dims.Size}, 6).Push(gtx.Ops).Pop()
 	bg := colPanel
 	switch {
 	case b.primary && b.click.Hovered():
@@ -408,7 +408,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 	defer clip.Rect{Max: view}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &g.mouse)
 	rows := (n + cols - 1) / cols
-	material.List(th, &g.list).Layout(gtx, rows, func(gtx layout.Context, row int) layout.Dimensions {
+	scrolling(th, &g.list).Layout(gtx, rows, func(gtx layout.Context, row int) layout.Dimensions {
 		for col := range cols {
 			i := row*cols + col
 			if i >= n {
@@ -427,7 +427,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 				}
 			}
 			at := op.Offset(image.Pt(left+col*size.X, 0)).Push(gtx.Ops)
-			area := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(8)).Push(gtx.Ops)
+			area := corners(gtx, image.Rectangle{Max: size}, 8).Push(gtx.Ops)
 			if (i == g.selected && !g.noFocus) || g.clicks[i].Hovered() {
 				paint.Fill(gtx.Ops, colHover)
 			}

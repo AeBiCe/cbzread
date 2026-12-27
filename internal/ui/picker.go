@@ -13,7 +13,6 @@ import (
 	"gioui.org/font/gofont"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/widget"
@@ -93,7 +92,9 @@ func NewPicker(start string, folders []string, invalidate func(), done func(stri
 // Configure sets the keys and the theme. It must be called before Layout.
 func (p *Picker) Configure(config, stored settings.Settings, schemes Schemes) {
 	p.in.keys = keys.NewMap(config.Keys, stored.Keys)
-	schemes.colors(config.Over(stored).Theme).use(p.th)
+	s := config.Over(stored)
+	schemes.colors(s.Theme).use(p.th)
+	useCorners(s.RoundedCorners)
 }
 
 func (p *Picker) finish(path string) {
@@ -405,11 +406,11 @@ func (p *Picker) item(gtx layout.Context, e pickable) {
 	if e.folder {
 		h := gtx.Dp(13)
 		tab := image.Rect(x, mid-h/2-gtx.Dp(3), x+w/2, mid)
-		fillShape(gtx, clip.UniformRRect(tab, gtx.Dp(2)).Op(gtx.Ops), colAccent)
-		fillShape(gtx, clip.UniformRRect(image.Rect(x, mid-h/2, x+w, mid+h/2+gtx.Dp(1)), gtx.Dp(2)).Op(gtx.Ops), colAccent)
+		fillShape(gtx, corners(gtx, tab, 2).Op(gtx.Ops), colAccent)
+		fillShape(gtx, corners(gtx, image.Rect(x, mid-h/2, x+w, mid+h/2+gtx.Dp(1)), 2).Op(gtx.Ops), colAccent)
 	} else {
 		page := image.Rect(x+gtx.Dp(3), mid-gtx.Dp(9), x+gtx.Dp(15), mid+gtx.Dp(9))
-		fillShape(gtx, clip.UniformRRect(page, gtx.Dp(2)).Op(gtx.Ops), colDim)
+		fillShape(gtx, corners(gtx, page, 2).Op(gtx.Ops), colDim)
 	}
 	l := material.Label(p.th, 15, e.name)
 	l.MaxLines = 1

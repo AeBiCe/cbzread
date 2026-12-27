@@ -8,7 +8,34 @@ import (
 	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
 )
+
+// rounded is whether corners are round. Like the colors, it is the same for the
+// whole window.
+var rounded = true
+
+// useCorners takes the setting, which is nil if the user has not chosen.
+func useCorners(setting *bool) { rounded = setting == nil || *setting }
+
+// corners is a rectangle that has round corners unless the user wants none.
+func corners(gtx layout.Context, r image.Rectangle, radius unit.Dp) clip.RRect {
+	if !rounded {
+		radius = 0
+	}
+	return clip.UniformRRect(r, gtx.Dp(radius))
+}
+
+// scrolling is a list with a scroll bar.
+func scrolling(th *material.Theme, list *widget.List) material.ListStyle {
+	l := material.List(th, list)
+	if !rounded {
+		l.Indicator.CornerRadius = 0
+	}
+	return l
+}
 
 // gear is the sign for the settings.
 func gear(gtx layout.Context, r image.Rectangle, c color.NRGBA) {

@@ -32,6 +32,7 @@ func (a *App) Configure(config settings.Settings, schemes Schemes, wrong []strin
 	}
 	a.Blur = s.BlurThumbnails == nil || *s.BlurThumbnails
 	a.SharpOnHover = s.SharpOnHover != nil && *s.SharpOnHover
+	useCorners(s.RoundedCorners)
 	a.covers.zoom(*s.CoverSize)
 	a.in.keys = s.keyMap()
 	s.schemes.colors(s.Theme).use(a.th)
@@ -102,6 +103,11 @@ func (a *App) setBlur(on bool) {
 func (a *App) setSharp(on bool) {
 	a.SharpOnHover = on
 	a.choose(func(s *settings.Settings) { s.SharpOnHover = &on })
+}
+
+func (a *App) setRounded(on bool) {
+	useCorners(&on)
+	a.choose(func(s *settings.Settings) { s.RoundedCorners = &on })
 }
 
 func (a *App) setTheme(name string) {

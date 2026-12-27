@@ -89,7 +89,7 @@ func (a *App) layoutPanel(gtx layout.Context) {
 		return
 	}
 	r := center(size, image.Rectangle{Max: view})
-	shape := clip.UniformRRect(r, gtx.Dp(10))
+	shape := corners(gtx, r, 10)
 	fillShape(gtx, shape.Op(gtx.Ops), colBg)
 	paint.FillShape(gtx.Ops, colHover, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
 	within(gtx, r, func(gtx layout.Context) {
@@ -248,7 +248,7 @@ func (a *App) layoutHelp(gtx layout.Context) {
 		l.Color = colDim
 		return l.Layout(gtx)
 	})
-	material.List(a.th, &a.panel.list).Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+	scrolling(a.th, &a.panel.list).Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 		return layout.Inset{Left: 16, Right: 16, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			g := keys.Groups
 			column := func(rows ...layout.FlexChild) layout.Widget {
@@ -331,6 +331,7 @@ func (a *App) settingsRows() []settingsRow {
 			{"Normal", size == 0, func() { a.setCoverSize(0) }},
 			{"Larger", size > 0, func() { a.setCoverSize(size + 1) }},
 		}},
+		{"Rounded corners", note(s.config.RoundedCorners != nil, ""), onOff(rounded, a.setRounded)},
 		{title: "Reading"},
 		{"Pages", note(s.config.ReadingMode != "", ""), modeChips},
 		{"Fit", note(s.config.Fit != "", "Not for webtoons"), fitChips},
@@ -417,7 +418,7 @@ func (a *App) layoutSettings(gtx layout.Context) {
 		pos.BeforeEnd = true
 	}
 	var do func()
-	material.List(a.th, &p.list).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	scrolling(a.th, &p.list).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		inset := layout.Inset{Left: 16, Right: 16, Top: 3, Bottom: 3}
 		if len(r.chips) == 0 {
@@ -493,7 +494,7 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, do *func())
 			x, y = 0, y+line+space
 		}
 		at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-		shape := clip.UniformRRect(image.Rectangle{Max: dims.Size}, gtx.Dp(6))
+		shape := corners(gtx, image.Rectangle{Max: dims.Size}, 6)
 		bg := colPanel
 		if c.active {
 			bg = colAccent

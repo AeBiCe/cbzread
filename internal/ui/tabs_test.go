@@ -52,3 +52,24 @@ func TestPinContinues(t *testing.T) {
 		t.Errorf("%d to continue in the other tab", n)
 	}
 }
+
+func TestSquareCorners(t *testing.T) {
+	defer useCorners(nil)
+	_, d := pinned(t, settings.Settings{})
+	d.press(",")
+	d.choose("Rounded corners", 1)
+	if rounded {
+		t.Error("still round")
+	}
+	d.shot("settings-square")
+	d.press(key.NameEscape)
+	d.shot("pin-square")
+	d.a.Configure(settings.Settings{}, Schemes{}, nil)
+	if rounded {
+		t.Error("forgotten")
+	}
+	d.a.Configure(settings.Settings{RoundedCorners: new(true)}, Schemes{}, nil)
+	if !rounded {
+		t.Error("the config file does not come first")
+	}
+}

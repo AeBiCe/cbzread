@@ -12,7 +12,6 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/text"
 	"gioui.org/widget/material"
 
@@ -684,7 +683,7 @@ func (a *App) tile(gtx layout.Context, title, sub string) {
 	if area.Empty() {
 		return
 	}
-	fillShape(gtx, clip.UniformRRect(area, gtx.Dp(6)).Op(gtx.Ops), colPanel)
+	fillShape(gtx, corners(gtx, area, 6).Op(gtx.Ops), colPanel)
 	inner := area.Inset(gtx.Dp(8))
 	within(gtx, inner, func(gtx layout.Context) {
 		gtx.Constraints.Min.Y = 0
