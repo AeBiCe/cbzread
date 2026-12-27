@@ -1,0 +1,793 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"gioui.org/font"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/text"
+	"gioui.org/widget/material"
+
+	"cbzread/internal/comic"
+	"cbzread/internal/opds"
+	"cbzread/internal/pix"
+	"cbzread/internal/progress"
+)
+
+// maxListed limits how much of an endless catalog is loaded.
+const maxListed = 20000
+
+// Source is a server to read from. Open is called in the background, when the
+// user first looks at the server, and may take a while.
+type Source struct {
+	Name string
+	Open func() (*opds.Client, error)
+}
+
+// server is a tab: a whole server, or a pinned page of one.
+type server struct {
+	*connection
+	tab     button
+	pin     progress.Pin // empty for a whole server
+	folders []*folder    // the start, then the way to what is open
+
+	likely      string // the address that the user may open next
+	likelySince time.Time
+	ahead       *opds.Ahead
+}
+
+// connection is shared by the tabs of one server.
+type connection struct {
+	Source
+	client  *opds.Client
+	opening bool
+	err     error
+}
+
+func (s *server) pinned() bool { return s.pin != progress.Pin{} }
+
+// id identifies the tab in the saved view.
+func (s *server) id() string {
+	if s.pinned() {
+		return s.Name + ": " + s.pin.Page
+	}
+	return s.Name
+}
+
+const localTab = "local"
+
+// folder is an open feed of the catalog, loaded as far as the user has
+// scrolled.
+type folder struct {
+	title  string
+	page   string      // for a pin; empty if this cannot be pinned
+	about  *opds.Entry // the entry that led here, if any
+	load   func(ctx context.Context) (*opds.Feed, error)
+	ahead  *opds.Ahead // if it was fetched before it was opened
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	entries []opds.Entry
+	next    string
+	search  string
+	loading bool
+	loaded  bool // the first part
+	err     error
+	covers  bool // at least one entry has a cover
+	comics  bool // there are only comics, so this is a series or a list
+	grid    grid
+	detail  detail
+}
+
+// SetSources adds servers. It must be called before the first call of Layout.
+// If restore is set, the tab last used is shown again. Without local folders,
+// that is a server at first.
+func (a *App) SetSources(sources []Source, restore, folders bool) {
+	for _, s := range sources {
+		a.servers = append(a.servers, &server{connection: &connection{Source: s}, tab: button{label: s.Name}})
+	}
+	v := a.progress.View()
+	for _, p := range v.Pins {
+		a.addPin(p)
+	}
+	if !restore || len(a.servers) == 0 {
+		return
+	}
+	if i := slices.IndexFunc(a.servers, func(s *server) bool { return s.id() == v.Tab }); i >= 0 {
+		a.show(i)
+	} else if !folders {
+		a.show(0)
+	}
+}
+
+// addPin adds a tab. Pins of servers that are not in the config file are kept,
+// but not shown.
+func (a *App) addPin(p progress.Pin) {
+	for _, s := range a.servers {
+		if s.Name == p.Server && !s.pinned() {
+			a.servers = append(a.servers, &server{connection: s.connection, pin: p, tab: button{label: p.Title}})
+			return
+		}
+	}
+}
+
+// togglePin pins the open page, or removes its pin.
+func (a *App) togglePin(s *server, f *folder) {
+	if f == nil || f.page == "" {
+		return
+	}
+	a.host.Invalidate()
+	v := a.progress.View()
+	is := func(p progress.Pin) bool { return p.Server == s.Name && p.Page == f.page }
+	if !slices.ContainsFunc(v.Pins, is) {
+		p := progress.Pin{Server: s.Name, Title: f.title, Page: f.page}
+		v.Pins = append(slices.Clone(v.Pins), p)
+		a.saveView(v)
+		a.addPin(p)
+		a.message = "Pinned " + f.title
+		return
+	}
+	v.Pins = slices.DeleteFunc(slices.Clone(v.Pins), is)
+	a.saveView(v)
+	a.servers = slices.DeleteFunc(a.servers, func(t *server) bool { return t.connection == s.connection && t.pin.Page == f.page })
+	// The tab in use may have moved, or be the one that is gone.
+	at := slices.Index(a.servers, s)
+	if at < 0 {
+		at = slices.IndexFunc(a.servers, func(t *server) bool { return t.connection == s.connection })
+		a.show(at)
+	}
+	a.source = at
+	a.message = "Unpinned " + f.title
+}
+
+func (a *App) isPinned(s *server, f *folder) bool {
+	return slices.ContainsFunc(a.servers, func(t *server) bool {
+		return t.pinned() && t.connection == s.connection && t.pin.Page == f.page
+	})
+}
+
+// show switches to a server, or to the local library for -1.
+func (a *App) show(source int) {
+	a.source, a.message = source, ""
+	a.view = viewLibrary
+	if source >= 0 {
+		a.view = viewServer
+	}
+	a.search.SetText("")
+	a.filter()
+	v := a.progress.View()
+	v.Tab = localTab
+	if source >= 0 {
+		v.Tab = a.servers[source].id()
+	}
+	a.saveView(v)
+	a.host.Invalidate()
+}
+
+// atTop reports whether there is nothing to go back to.
+func (a *App) atTop() bool {
+	return a.view == viewLibrary || (a.view == viewServer && len(a.servers[a.source].folders) <= 1)
+}
+
+// async runs work in the background, and then what it returns between frames.
+func (a *App) async(work func() func()) {
+	a.pending.Add(1)
+	go func() {
+		done := work()
+		a.post(func() {
+			a.pending.Add(-1)
+			done()
+		})
+	}()
+}
+
+// post runs f before the next frame. It may be called from any goroutine.
+func (a *App) post(f func()) {
+	a.mu.Lock()
+	a.inbox = append(a.inbox, f)
+	a.mu.Unlock()
+	a.host.Invalidate()
+}
+
+func (a *App) runPosted() {
+	a.mu.Lock()
+	inbox := a.inbox
+	a.inbox = nil
+	a.mu.Unlock()
+	for _, f := range inbox {
+		f()
+	}
+}
+
+func (a *App) connect(s *server) {
+	if s.client != nil {
+		if len(s.folders) > 0 {
+			return
+		}
+		title, page, address := s.Name, "", s.client.Root()
+		if s.pinned() {
+			title, page, address = s.pin.Title, s.pin.Page, s.client.Address(s.pin.Page)
+		}
+		client := s.client
+		a.push(s, &folder{title: title, page: page, load: func(ctx context.Context) (*opds.Feed, error) {
+			return client.Feed(ctx, address)
+		}})
+		return
+	}
+	if s.opening || s.err != nil {
+		return
+	}
+	s.opening = true
+	a.async(func() func() {
+		client, err := s.Open()
+		return func() {
+			s.opening = false
+			if err != nil {
+				log.Printf("%s: %v", s.Name, err)
+				s.err = err
+				return
+			}
+			client.SaveFailed = func(err error) {
+				log.Printf("%s: could not save progress: %v", s.Name, err)
+				a.post(func() {
+					a.message = "Could not save progress"
+					a.addProblem(problem{s.Name + ": could not save progress: " + err.Error(), false})
+				})
+			}
+			s.client = client
+		}
+	})
+}
+
+// push opens a folder.
+func (a *App) push(s *server, f *folder) {
+	f.ctx, f.cancel = context.WithCancel(a.ctx)
+	f.detail = newDetail(0)
+	s.folders = append(s.folders, f)
+	a.message = ""
+	a.search.SetText("")
+	first := f.load
+	if f.ahead != nil {
+		first = func(ctx context.Context) (*opds.Feed, error) { return s.client.FeedFrom(ctx, f.ahead, f.about.Feed) }
+	}
+	a.fetch(f, first)
+	a.host.Invalidate()
+}
+
+func (a *App) pop(s *server) {
+	last := len(s.folders) - 1
+	s.folders[last].cancel()
+	s.folders = s.folders[:last]
+	a.message = ""
+	a.search.SetText("")
+}
+
+func (a *App) reload(s *server, f *folder) {
+	s.err = nil
+	if f == nil {
+		return
+	}
+	f.cancel()
+	f.ctx, f.cancel = context.WithCancel(a.ctx)
+	f.entries, f.next, f.err, f.loading, f.loaded = nil, "", nil, false, false
+	a.message = ""
+	a.fetch(f, f.load)
+}
+
+// fetch loads the next part of a folder.
+func (a *App) fetch(f *folder, load func(context.Context) (*opds.Feed, error)) {
+	f.loading = true
+	ctx := f.ctx
+	a.async(func() func() {
+		feed, err := load(ctx)
+		return func() {
+			if ctx.Err() == nil { // Still wanted.
+				a.received(f, feed, err)
+			}
+		}
+	})
+}
+
+func (a *App) received(f *folder, feed *opds.Feed, err error) {
+	f.loading, f.err = false, err
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	for i := range feed.Entries {
+		e := &feed.Entries[i]
+		if e.Stream == "" || e.Tracks() {
+			continue
+		}
+		if page, ok := a.progress.Page(e.ID()); ok && page > e.Page {
+			e.Page = min(page, e.Pages-1)
+			e.Finished = e.Page == e.Pages-1
+		}
+	}
+	f.entries = append(f.entries, feed.Entries...)
+	f.next = feed.Next
+	if len(feed.Entries) == 0 || len(f.entries) > maxListed {
+		f.next = "" // A server could go on forever.
+	}
+	if f.loaded {
+		return
+	}
+	f.loaded, f.search = true, feed.Search
+	f.covers, f.comics = false, len(f.entries) > 0
+	for _, e := range f.entries {
+		f.covers = f.covers || e.Thumb != ""
+		f.comics = f.comics && e.Feed == ""
+	}
+	f.grid = grid{tiles: !f.covers}
+	f.detail = newDetail(0)
+	if next, _, _ := nextUnread(len(f.entries), f.state); next >= 0 && f.comics {
+		f.detail.grid.sel(next)
+	}
+}
+
+// more loads the next part of a folder if the user is about to see its end.
+func (a *App) more(s *server, f *folder, g *grid) {
+	pos := g.list.Position
+	if g.cols == 0 || (pos.First+pos.Count+1)*g.cols < len(f.entries) {
+		return
+	}
+	a.loadNext(s, f)
+}
+
+func (a *App) loadNext(s *server, f *folder) {
+	if f.next == "" || f.loading || f.err != nil {
+		return
+	}
+	next := f.next
+	a.fetch(f, func(ctx context.Context) (*opds.Feed, error) { return s.client.Feed(ctx, next) })
+}
+
+func (f *folder) state(i int) reading {
+	e := f.entries[i]
+	return reading{e.Stream != "", e.Page, e.Finished}
+}
+
+func (a *App) openEntry(s *server, f *folder, i int) {
+	e := f.entries[i]
+	switch {
+	case e.Feed != "":
+		ahead := s.ahead
+		s.ahead, s.likely = nil, ""
+		a.push(s, &folder{
+			title: e.Info.Title, page: s.client.Reference(e.Feed), about: &e, ahead: ahead,
+			load: func(ctx context.Context) (*opds.Feed, error) { return s.client.Feed(ctx, e.Feed) },
+		})
+	case e.Stream != "":
+		a.openRemote(s, f, i)
+	default:
+		a.message = "The server cannot stream this one"
+	}
+}
+
+func (a *App) openRemote(s *server, f *folder, i int) {
+	e := f.entries[i]
+	remote := s.client.Open(e)
+	b := newOpenBook(a.ctx, remote, func(page int) error {
+		f.entries[i].Page, f.entries[i].Finished = page, page == e.Pages-1
+		remote.Save(page)
+		if e.Tracks() {
+			return nil
+		}
+		return a.progress.Set(e.ID(), page)
+	}, a.host.Invalidate)
+	if f.comics { // Else it is a mix, without a next one.
+		b.shelf = &shelf{
+			at:       i,
+			len:      func() int { return len(f.entries) },
+			name:     func(i int) string { return f.entries[i].Info.Title },
+			readable: func(i int) bool { return f.entries[i].Stream != "" },
+			open: func(i int) bool {
+				a.openRemote(s, f, i)
+				return true
+			},
+		}
+		if i+2 >= len(f.entries) {
+			a.loadNext(s, f) // The next one may be in the next part.
+		}
+	}
+	b.preview = func(box image.Point) *pix.Image { return a.serverCover(s, e, box) }
+	f.grid.sel(i)
+	f.detail.grid.sel(i)
+	a.showBook(b, e.Page)
+}
+
+func (a *App) layoutServer(gtx layout.Context) {
+	s := a.servers[a.source]
+	a.connect(s)
+	var f *folder
+	if n := len(s.folders); n > 0 {
+		f = s.folders[n-1]
+	}
+	if !gtx.Focused(&a.search) {
+		for {
+			name, _, ok := pressed(gtx, key.Filter{Name: "R"}, key.Filter{Name: "P"})
+			if !ok {
+				break
+			}
+			if name == "R" {
+				a.reload(s, f)
+				continue
+			}
+			if a.togglePin(s, f); a.servers[a.source] != s {
+				return // It was this tab.
+			}
+		}
+	}
+	// What is known about a series can be shown before its issues arrive.
+	if f != nil && f.about != nil && ((f.loaded && f.comics) || (!f.loaded && f.err == nil && f.about.IsSeries())) {
+		a.layoutFolderDetail(gtx, s, f)
+		return
+	}
+
+	search := ""
+	if f != nil {
+		if search = f.search; search == "" {
+			search = s.folders[0].search
+		}
+	}
+	typing, open := false, false
+	if search != "" {
+		typing, open = a.searchKeys(gtx)
+		for {
+			if _, ok := a.search.Update(gtx); !ok {
+				break
+			}
+		}
+	}
+	if query := strings.TrimSpace(a.search.Text()); open && query != "" {
+		a.push(s, &folder{title: "“" + comic.Clean(query) + "”", load: func(ctx context.Context) (*opds.Feed, error) {
+			return s.client.Search(ctx, search, query)
+		}})
+		return
+	}
+
+	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			left := a.tabs
+			if len(s.folders) > 1 {
+				left = func(gtx layout.Context) layout.Dimensions { return a.backAndTitle(gtx, f.title) }
+			}
+			if f != nil && f.page != "" {
+				rest := left
+				a.pin.label = "Pin"
+				if a.isPinned(s, f) {
+					a.pin.label = "Unpin"
+				}
+				left = func(gtx layout.Context) layout.Dimensions { return a.withPin(gtx, rest) }
+			}
+			return a.libraryHeader(gtx, left, a.folderStatus(f), search != "", typing)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			size := layout.Dimensions{Size: gtx.Constraints.Max}
+			switch {
+			case s.err != nil:
+				return a.centered(gtx, fmt.Sprintf("Cannot open %s: %v\n\nPress r to try again.", s.Name, s.err))
+			case f == nil:
+				return a.centered(gtx, "Connecting…")
+			case !f.loaded && f.err != nil:
+				return a.centered(gtx, fmt.Sprintf("Cannot load this: %v\n\nPress r to try again.", f.err))
+			case !f.loaded:
+				return a.centered(gtx, "Loading…")
+			case len(f.entries) == 0:
+				return a.centered(gtx, "Nothing here.")
+			}
+			g := &f.grid
+			if f.covers {
+				a.zoomCovers(gtx, g, typing)
+			}
+			opened := g.layout(gtx, a.th, len(f.entries), !typing, func(gtx layout.Context, i int) {
+				a.entryThumb(gtx, s, f, i)
+			})
+			if f.covers {
+				g.zoomArea(gtx)
+			}
+			a.more(s, f, g)
+			a.lookAhead(gtx, s, f)
+			if opened >= 0 {
+				a.openEntry(s, f, opened)
+			}
+			return size
+		}),
+	)
+	if f != nil && f.page != "" && a.pin.clicked {
+		a.pin.clicked = false
+		a.togglePin(s, f)
+		return
+	}
+	if len(s.folders) > 1 && a.back.clicked {
+		a.back.clicked = false
+		a.goBack()
+	}
+}
+
+func (a *App) folderStatus(f *folder) string {
+	switch {
+	case a.message != "":
+		return a.message
+	case f == nil || !f.loaded:
+		return ""
+	case f.loading:
+		return "Loading more…"
+	case f.err != nil:
+		return "Cannot load the rest; press r"
+	case f.next != "":
+		return fmt.Sprintf("%d so far", len(f.entries))
+	case len(f.entries) == 1:
+		return "1 entry"
+	}
+	return fmt.Sprintf("%d entries", len(f.entries))
+}
+
+func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) {
+	e := f.entries[i]
+	sub := ""
+	switch {
+	case e.Stream != "":
+		sub = readStatus(f.state(i), e.Pages)
+	case e.Feed == "":
+		sub = "Cannot be streamed"
+	}
+	if f.grid.tiles {
+		if sub == "" {
+			sub, _, _ = strings.Cut(e.Info.Summary, "\n")
+		}
+		a.tile(gtx, e.Info.Title, sub)
+		return
+	}
+	var img *pix.Image
+	var err error
+	if e.Thumb != "" {
+		img, err = a.cache.Get(pix.Key{Book: e.Thumb, Use: pix.Thumb}, thumbBox(gtx), coverFrom(s, e.Thumb))
+	}
+	if img == nil && (err != nil || e.Thumb == "") {
+		a.nameplate(gtx, e.Info.Title, sub)
+		return
+	}
+	a.thumbnail(gtx, img, err, e.Info.Title, sub)
+}
+
+// nameplate is a thumbnail with a title where the cover would be, for what has
+// none. Kavita's libraries, for example, usually have no cover.
+func (a *App) nameplate(gtx layout.Context, title, sub string) {
+	a.thumbnail(gtx, nil, nil, "", sub)
+	box := thumbBox(gtx)
+	area := image.Rectangle{Max: box}.Add(image.Pt((gtx.Constraints.Max.X-box.X)/2, gtx.Dp(8)))
+	within(gtx, area.Inset(gtx.Dp(8)), func(gtx layout.Context) {
+		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := material.Label(a.th, 18, title)
+			l.Alignment, l.MaxLines, l.Font.Weight = text.Middle, 5, font.Bold
+			return l.Layout(gtx)
+		})
+	})
+}
+
+func coverFrom(s *server, address string) pix.Fetch {
+	return func(ctx context.Context) ([]byte, error) { return s.client.Cover(ctx, address) }
+}
+
+// tile fills a grid cell with a title, for entries without a cover.
+func (a *App) tile(gtx layout.Context, title, sub string) {
+	area := image.Rectangle{Max: gtx.Constraints.Max}.Inset(gtx.Dp(gap) / 2)
+	if area.Empty() {
+		return
+	}
+	fillShape(gtx, clip.UniformRRect(area, gtx.Dp(6)).Op(gtx.Ops), colPanel)
+	inner := area.Inset(gtx.Dp(8))
+	within(gtx, inner, func(gtx layout.Context) {
+		gtx.Constraints.Min.Y = 0
+		macro := op.Record(gtx.Ops)
+		dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := material.Label(a.th, 15, title)
+				l.Alignment, l.MaxLines, l.Font.Weight = text.Middle, 2, font.Bold
+				return l.Layout(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if sub == "" {
+					return layout.Dimensions{}
+				}
+				l := material.Label(a.th, 12, sub)
+				l.Alignment, l.MaxLines, l.Color = text.Middle, 2, colDim
+				return layout.Inset{Top: 2}.Layout(gtx, l.Layout)
+			}),
+		)
+		call := macro.Stop()
+		defer op.Offset(image.Pt(0, max((inner.Dy()-dims.Size.Y)/2, 0))).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
+	})
+}
+
+// layoutFolderDetail shows a series, or another list of comics, like a local
+// series.
+func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
+	next, started, read := nextUnread(len(f.entries), f.state)
+	info := f.about.Info
+	t := detailText{title: info.Title, lines: info.Details(), summary: info.Summary, status: a.folderStatus(f)}
+	if a.message == "" && !f.loading && f.err == nil && f.next == "" {
+		t.status = readCount(read, len(f.entries))
+	}
+	if !f.loaded {
+		t.status, t.action = "Loading…", "Read" // Else the text would jump.
+	} else if next >= 0 {
+		t.action = readAction(started, read == len(f.entries))
+	}
+	open := a.layoutDetail(gtx, &f.detail, t, func(box image.Point) (*pix.Image, error) {
+		// Like that of a local series, the cover is the first page of the first
+		// issue, exactly as on that issue's own page. The server's covers are
+		// small, and often cut to another shape.
+		var page *pix.Image
+		var err error
+		first := slices.IndexFunc(f.entries, func(e opds.Entry) bool { return e.Stream != "" })
+		if first >= 0 {
+			e := f.entries[first]
+			page, err = a.cache.Get(pix.Key{Book: e.ID(), Use: pix.Cover}, box, func(ctx context.Context) ([]byte, error) {
+				b := s.client.Open(e)
+				defer b.Close()
+				return b.Page(ctx, 0, box.X)
+			})
+		}
+		about := *f.about
+		if about.Cover == "" && len(f.entries) > 0 {
+			about = f.entries[0]
+		}
+		return sharper(page, a.serverCover(s, about, box)), err
+	}, len(f.entries), func(gtx layout.Context, i int) { a.entryThumb(gtx, s, f, i) })
+	a.more(s, f, &f.detail.grid)
+	switch {
+	case open >= 0:
+		a.openEntry(s, f, open)
+	case f.detail.read.clicked && next >= 0:
+		f.detail.grid.sel(next)
+		a.openRemote(s, f, next)
+		a.startReading(a.resumePage())
+	case a.back.clicked:
+		a.goBack()
+	}
+}
+
+// serverCover is the server's own cover of an entry. Unlike a page, for which
+// Kavita first unpacks the whole comic, that is quick to get. Until it is here,
+// the thumbnail that the user clicked has to do.
+func (a *App) serverCover(s *server, e opds.Entry, box image.Point) *pix.Image {
+	if e.Cover == "" {
+		return nil
+	}
+	if img, _ := a.cache.Get(pix.Key{Book: e.Cover, Use: pix.Cover}, box, coverFrom(s, e.Cover)); img != nil {
+		return img
+	}
+	return a.cache.Peek(pix.Key{Book: e.Thumb, Use: pix.Thumb})
+}
+
+// aheadAfter is how long the pointer or selection has to rest on an entry
+// before that is fetched ahead.
+const aheadAfter = 80 * time.Millisecond
+
+// lookAhead fetches the feed that the user will probably open next. That does
+// not change anything on the server.
+func (a *App) lookAhead(gtx layout.Context, s *server, f *folder) {
+	at := f.grid.selected
+	for i := range f.grid.clicks {
+		if f.grid.clicks[i].Hovered() {
+			at = i
+		}
+	}
+	address := ""
+	if at < len(f.entries) {
+		address = f.entries[at].Feed
+	}
+	if address != s.likely {
+		s.likely, s.likelySince = address, gtx.Now
+	}
+	if address == "" || (s.ahead != nil && s.ahead.Address == address) {
+		return
+	}
+	if when := s.likelySince.Add(aheadAfter); gtx.Now.Before(when) {
+		gtx.Execute(op.InvalidateCmd{At: when})
+		return
+	}
+	if s.ahead != nil {
+		s.ahead.Drop()
+	}
+	s.ahead = s.client.FetchAhead(a.ctx, address)
+}
+
+// sourceKeys switches between the local library and the servers.
+func (a *App) sourceKeys(gtx layout.Context) {
+	if len(a.servers) == 0 || !a.atTop() || gtx.Focused(&a.search) {
+		return
+	}
+	for {
+		_, mods, ok := pressed(gtx, key.Filter{Name: key.NameTab, Optional: key.ModShift})
+		if !ok {
+			return
+		}
+		step := 1
+		if mods.Contain(key.ModShift) {
+			step = len(a.servers)
+		}
+		// The local library is number 0 here.
+		a.show((a.source+1+step)%(len(a.servers)+1) - 1)
+	}
+}
+
+// tabs shows where to read from, or just a title if there is only one place.
+func (a *App) tabs(gtx layout.Context) layout.Dimensions {
+	if len(a.servers) == 0 {
+		return a.title(gtx, "Library")
+	}
+	buttons := []*button{&a.local}
+	for _, s := range a.servers {
+		buttons = append(buttons, &s.tab)
+	}
+	var row []layout.FlexChild
+	for i, b := range buttons {
+		b.active = i-1 == a.source
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return b.layout(gtx, a.th)
+			})
+		}))
+	}
+	dims := layout.Flex{}.Layout(gtx, row...)
+	for i, b := range buttons {
+		if b.clicked && !b.active {
+			a.show(i - 1)
+		}
+	}
+	return dims
+}
+
+// withPin puts the pin button after left.
+func (a *App) withPin(gtx layout.Context, left layout.Widget) layout.Dimensions {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return left(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return a.pin.layout(gtx, a.th)
+			})
+		}),
+	)
+}
+
+func (a *App) title(gtx layout.Context, s string) layout.Dimensions {
+	l := material.Label(a.th, 18, s)
+	l.MaxLines, l.Font.Weight = 1, font.Bold
+	return layout.Inset{Left: 4, Right: 12}.Layout(gtx, l.Layout)
+}
+
+func (a *App) backAndTitle(gtx layout.Context, s string) layout.Dimensions {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return a.back.layout(gtx, a.th)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.title(gtx, s) }),
+	)
+}
+
+// closeServers waits a moment for progress that is still being saved.
+func (a *App) closeServers() {
+	for _, s := range a.servers {
+		if s.client != nil {
+			s.client.Close(5 * time.Second)
+		}
+	}
+}
