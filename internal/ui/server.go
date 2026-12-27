@@ -541,15 +541,14 @@ func (a *App) layoutServer(gtx layout.Context) {
 			if len(s.folders) > 1 {
 				left = func(gtx layout.Context) layout.Dimensions { return a.backAndTitle(gtx, f.title) }
 			}
-			if f != nil && f.page != "" {
-				rest := left
+			pin := f != nil && f.page != ""
+			if pin {
 				a.pin.label = "Pin"
 				if a.isPinned(s, f) {
 					a.pin.label = "Unpin"
 				}
-				left = func(gtx layout.Context) layout.Dimensions { return a.withPin(gtx, rest) }
 			}
-			return a.libraryHeader(gtx, left, a.folderStatus(f), search != "", typing)
+			return a.libraryHeader(gtx, left, a.folderStatus(f), search != "", typing, pin)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			size := layout.Dimensions{Size: gtx.Constraints.Max}
@@ -872,21 +871,6 @@ func (a *App) tabs(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	return dims
-}
-
-// withPin puts the pin button after left.
-func (a *App) withPin(gtx layout.Context, left layout.Widget) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = 0
-			return left(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return a.pin.layout(gtx, a.th)
-			})
-		}),
-	)
 }
 
 func (a *App) title(gtx layout.Context, s string) layout.Dimensions {

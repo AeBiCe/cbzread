@@ -105,7 +105,7 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.libraryHeader(gtx, a.tabs, status, true, typing)
+			return a.libraryHeader(gtx, a.tabs, status, true, typing, false)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			size := layout.Dimensions{Size: gtx.Constraints.Max}
@@ -179,8 +179,8 @@ func (a *App) zoomCovers(gtx layout.Context, g *grid, typing bool) {
 }
 
 // libraryHeader has the search bar in the middle, if there is one, and the
-// status on the right.
-func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status string, search, typing bool) layout.Dimensions {
+// status on the right. The pin button is there if this can be pinned.
+func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status string, search, typing, pin bool) layout.Dimensions {
 	return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		bar := min(gtx.Dp(360), gtx.Constraints.Max.X/2)
 		side := (gtx.Constraints.Max.X - bar) / 2
@@ -206,7 +206,7 @@ func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status strin
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = side, side
 				return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return a.libraryStatus(gtx, status, typing)
+					return a.libraryStatus(gtx, status, typing, pin)
 				})
 			}),
 		)
@@ -215,7 +215,7 @@ func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status strin
 
 // libraryStatus shows the status, and buttons for whatever is not about a single
 // comic.
-func (a *App) libraryStatus(gtx layout.Context, status string, typing bool) layout.Dimensions {
+func (a *App) libraryStatus(gtx layout.Context, status string, typing, pin bool) layout.Dimensions {
 	pick := a.host.Choose != nil && a.view == viewLibrary
 	for !typing {
 		action, ok := a.in.next(gtx, keys.Problems, keys.Open)
@@ -247,6 +247,9 @@ func (a *App) libraryStatus(gtx layout.Context, status string, typing bool) layo
 	}
 	if pick {
 		add(&a.open)
+	}
+	if pin {
+		add(&a.pin)
 	}
 	add(&a.menu)
 	dims := layout.Flex{Alignment: layout.Middle}.Layout(gtx, row...)

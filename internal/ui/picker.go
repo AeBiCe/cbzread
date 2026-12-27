@@ -69,7 +69,7 @@ func NewPicker(start string, folders []string, invalidate func(), done func(stri
 	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
 	p := &Picker{
 		th: th, in: keyInput{keys: keys.NewMap()}, invalidate: invalidate, done: done, filter: newSearch(),
-		up: button{label: "Up"}, open: button{primary: true}, cancel: button{label: "Cancel"},
+		up: button{label: "Up"}, open: button{primary: true, small: true}, cancel: button{label: "Cancel"},
 	}
 	darkColors.use(th)
 	home, _ := os.UserHomeDir()

@@ -52,8 +52,11 @@ func clicks(gtx layout.Context, c *gesture.Click) bool {
 // button is a text button. It never takes the keyboard focus, so that the
 // reader's keys keep working after a click.
 type button struct {
-	label   string
+	label string
+	// icon is drawn instead of the label. It may be nil.
+	icon    func(gtx layout.Context, r image.Rectangle, c color.NRGBA)
 	primary bool // the main action of the page
+	small   bool // as high as others, although it is primary
 	active  bool // stands for what is being shown
 	click   gesture.Click
 	clicked bool // in the current frame
@@ -67,11 +70,21 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	l.MaxLines = 1
 	inset := layout.Inset{Top: 6, Bottom: 6, Left: 14, Right: 14}
 	if b.primary {
-		l.TextSize, l.Color, l.Font.Weight = 16, colOnAccent, font.Bold
+		l.Color, l.Font.Weight = colOnAccent, font.Bold
+	}
+	if b.primary && !b.small {
+		l.TextSize = 16
 		inset = layout.Inset{Top: 10, Bottom: 10, Left: 28, Right: 28}
 	}
 	dims := inset.Layout(gtx, l.Layout)
 	call := macro.Stop()
+	if b.icon != nil {
+		// It is as high as with a label.
+		dims.Size.X = gtx.Dp(44)
+		macro := op.Record(gtx.Ops)
+		b.icon(gtx, center(image.Pt(gtx.Dp(20), gtx.Dp(20)), image.Rectangle{Max: dims.Size}), colText)
+		call = macro.Stop()
+	}
 	defer clip.UniformRRect(image.Rectangle{Max: dims.Size}, gtx.Dp(6)).Push(gtx.Ops).Pop()
 	bg := colPanel
 	switch {
