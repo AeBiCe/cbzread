@@ -3,10 +3,12 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"cbzread/internal/keys"
 	"cbzread/internal/progress"
@@ -67,8 +69,20 @@ func TestHelp(t *testing.T) {
 // choose goes to a chip of the settings and presses it.
 func (d *driver) choose(title string, col int) {
 	d.t.Helper()
-	d.press(key.NameHome)
 	rows := d.a.settingsRows()
+	has := func() bool {
+		rows = d.a.settingsRows()
+		return slices.ContainsFunc(rows, func(r settingsRow) bool { return r.title == title })
+	}
+	for tab := range settingsTabs {
+		for group := range keys.Groups {
+			if !has() {
+				d.a.showSettings(tab, group)
+			}
+		}
+	}
+	rows = d.a.settingsRows()
+	d.press(key.NameHome)
 	for i := 0; i < len(rows) && rows[d.a.panel.row].title != title; i++ {
 		d.press(key.NameDownArrow)
 	}
@@ -82,6 +96,74 @@ func (d *driver) choose(title string, col int) {
 		d.press(key.NameRightArrow)
 	}
 	d.press(key.NameReturn)
+}
+
+func TestSettingsTabs(t *testing.T) {
+	d := newDriver(t, makeLibrary(t))
+	d.settle()
+	open := func(what string, want view) {
+		t.Helper()
+		d.want(what, want, 0)
+		d.click(1068, 26) // It is in the same place everywhere.
+		if d.a.panel.kind != settingsPanel {
+			t.Errorf("%s: the button does not show the settings", what)
+		}
+		d.press(key.NameEscape)
+		d.want(what, want, 0)
+	}
+	open("library", viewLibrary)
+	d.press("E")
+	open("problems", viewProblems)
+	d.press("Q", key.NameReturn)
+	open("series", viewSeries)
+	d.press(key.NameReturn)
+	open("comic", viewComic)
+	d.press(key.NameReturn)
+	open("reader", viewReader)
+	d.shot("reader-menu")
+	d.press("Q", "Q", "Q", ",")
+
+	tab := func(what string, want int) {
+		t.Helper()
+		if d.a.panel.tab != want {
+			t.Errorf("%s: tab %d", what, d.a.panel.tab)
+		}
+	}
+	tab("start", lookTab)
+	d.press(key.NameTab)
+	tab("Tab", readingTab)
+	d.shot("settings-reading")
+	d.press(key.NameTab)
+	tab("Tab", keysTab)
+	d.shot("settings-keys-tab")
+	d.press(key.NameRightArrow, key.NameRightArrow, key.NameRightArrow, key.NameReturn)
+	if d.a.panel.group != 3 || d.a.settingsRows()[1].title != "One page" {
+		t.Errorf("group %d", d.a.panel.group)
+	}
+	d.shot("settings-keys-reading")
+	// With the mouse, a row shows its Add button once the pointer is on it.
+	d.click(580, 232)
+	if d.a.panel.asking != "" {
+		t.Error("Add was there without the pointer")
+	}
+	d.queue(mouse(pointer.Move, 0, 300, 232))
+	d.frame()
+	d.frame()
+	d.shot("settings-hover")
+	d.click(545, 232)
+	if d.a.panel.asking != keys.OnePage {
+		t.Errorf("asking for %q", d.a.panel.asking)
+	}
+	d.press(key.NameEscape)
+	d.press(key.NameTab)
+	tab("around", lookTab)
+	d.chord(key.ModShift, key.NameTab)
+	tab("and back", keysTab)
+	d.click(230, 130)
+	tab("click", lookTab)
+	if d.want("the library is as it was", viewLibrary, 0); d.a.source != -1 {
+		t.Error("Tab reached the library")
+	}
 }
 
 func TestSettings(t *testing.T) {
@@ -187,7 +269,7 @@ func TestKeySettings(t *testing.T) {
 		t.Errorf("fit has %v", k)
 	}
 	d.press(",")
-	d.click(790, 66)
+	d.click(664, 96)
 	if d.a.in.keys.Changed(keys.Fit) || d.a.in.keys.Changed(keys.NextIssue) || d.a.progress.View().Keys != nil {
 		t.Error("not reset")
 	}

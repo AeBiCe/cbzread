@@ -30,6 +30,14 @@ const (
 	settingsPanel
 )
 
+// These are the tabs of the settings.
+const (
+	lookTab = iota
+	readingTab
+	keysTab
+	settingsTabs
+)
+
 // panel is shown on top of everything else.
 type panel struct {
 	kind   panelKind
@@ -40,7 +48,11 @@ type panel struct {
 	scrim  bool   // tag for what is around it
 	inside bool   // tag for the panel itself
 
-	// The settings are rows of chips.
+	// The settings are rows of chips, in tabs.
+	tabs     [settingsTabs]button
+	tab      int
+	group    int // of keys, on the tab for those
+	hovers   map[int]*gesture.Hover
 	row, col int
 	reveal   bool
 	clicks   map[[2]int]*gesture.Click
@@ -50,12 +62,24 @@ type panel struct {
 
 func (a *App) openPanel(kind panelKind) {
 	a.panel = panel{
-		kind: kind, list: widget.List{List: layout.List{Axis: layout.Vertical}}, clicks: map[[2]int]*gesture.Click{},
-		close: button{label: "Close"}, reset: button{label: "Reset all keys"}, other: button{label: "Settings"}, row: 1,
+		tabs: [settingsTabs]button{{label: "Look"}, {label: "Reading"}, {label: "Keys"}}, tab: a.panel.tab, group: a.panel.group,
+		hovers: map[int]*gesture.Hover{},
+		kind:   kind, list: widget.List{List: layout.List{Axis: layout.Vertical}}, clicks: map[[2]int]*gesture.Click{},
+		close: button{label: "Close"}, reset: button{label: "Reset all keys"}, other: button{label: "Settings"},
 	}
 	if kind == settingsPanel {
 		a.panel.other.label = "Show keys"
 	}
+	a.host.Invalidate()
+}
+
+// showSettings switches to a tab, and to a group of keys on that.
+func (a *App) showSettings(tab, group int) {
+	p := &a.panel
+	p.tab, p.group, p.row, p.col, p.asking, p.message = tab, group, 0, 0, "", ""
+	p.list.Position = layout.Position{BeforeEnd: true}
+	clear(p.clicks)
+	clear(p.hovers)
 	a.host.Invalidate()
 }
 
@@ -84,7 +108,11 @@ func (a *App) layoutPanel(gtx layout.Context) {
 	area.Pop()
 
 	margin := gtx.Dp(24)
-	size := image.Pt(min(gtx.Dp(880), view.X-2*margin), min(gtx.Dp(740), view.Y-2*margin))
+	most := image.Pt(gtx.Dp(880), gtx.Dp(740))
+	if p.kind == settingsPanel {
+		most = image.Pt(gtx.Dp(720), gtx.Dp(660))
+	}
+	size := image.Pt(min(most.X, view.X-2*margin), min(most.Y, view.Y-2*margin))
 	if size.X <= 0 || size.Y <= 0 {
 		return
 	}
@@ -96,7 +124,10 @@ func (a *App) layoutPanel(gtx layout.Context) {
 		event.Op(gtx.Ops, &p.inside) // Keep clicks from reaching the scrim.
 		title, status, right := "Keys", "", []*button{&p.other, &p.close}
 		if p.kind == settingsPanel {
-			title, status, right = "Settings", p.message, []*button{&p.reset, &p.other, &p.close}
+			title, status, right = "Settings", p.message, []*button{&p.close}
+			if p.tab == keysTab {
+				right = []*button{&p.reset, &p.other, &p.close}
+			}
 		}
 		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.header(gtx, title, status, nil, right) }),
@@ -104,7 +135,7 @@ func (a *App) layoutPanel(gtx layout.Context) {
 				if p.kind == helpPanel {
 					a.layoutHelp(gtx)
 				} else {
-					a.layoutSettings(gtx)
+					a.layoutSettingsTabs(gtx)
 				}
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			}),
@@ -113,10 +144,10 @@ func (a *App) layoutPanel(gtx layout.Context) {
 	switch {
 	case p.close.clicked:
 		a.closePanel()
-	case p.kind == settingsPanel && p.reset.clicked:
+	case p.kind == settingsPanel && p.tab == keysTab && p.reset.clicked:
 		a.resetKeys()
 		p.message = "All keys are as usual again"
-	case p.other.clicked:
+	case (p.kind == helpPanel || p.tab == keysTab) && p.other.clicked:
 		a.openPanel(helpPanel + settingsPanel - p.kind)
 	}
 }
@@ -143,6 +174,14 @@ func (a *App) panelKeys(gtx layout.Context) {
 			} else {
 				a.closePanel()
 			}
+		case keys.NextTab:
+			if p.kind == settingsPanel {
+				a.showSettings((p.tab+1)%settingsTabs, p.group)
+			}
+		case keys.PreviousTab:
+			if p.kind == settingsPanel {
+				a.showSettings((p.tab+settingsTabs-1)%settingsTabs, p.group)
+			}
 		default:
 			if p.kind == settingsPanel {
 				a.moveInSettings(action)
@@ -165,7 +204,7 @@ func (a *App) panelKeys(gtx layout.Context) {
 		}[name])
 	}
 	for p.asking == "" {
-		action, ok := a.in.next(gtx, keys.Quit, keys.Fullscreen, keys.Help, keys.Settings, keys.Back, keys.Up, keys.Down, keys.Left, keys.Right,
+		action, ok := a.in.next(gtx, keys.Quit, keys.Fullscreen, keys.Help, keys.Settings, keys.Back, keys.NextTab, keys.PreviousTab, keys.Up, keys.Down, keys.Left, keys.Right,
 			keys.PageUp, keys.PageDown, keys.HalfUp, keys.HalfDown, keys.First, keys.Last, keys.Select)
 		if !ok {
 			return
@@ -284,37 +323,46 @@ type chip struct {
 	label  string
 	active bool
 	do     func()
+	extra  bool // only shown while the user is on its row
 }
 
 type settingsRow struct {
-	title string // on its own, a heading
+	title string
 	note  string
 	chips []chip
 }
 
 const configNote = "Set in config.json, so changes last until you quit"
 
+// settingsRows returns those of the open tab. Each has at least one chip.
 func (a *App) settingsRows() []settingsRow {
+	switch a.panel.tab {
+	case lookTab:
+		return a.lookRows()
+	case readingTab:
+		return a.readingRows()
+	}
+	return a.keyRows()
+}
+
+// setNote is what to say about a setting: that the config file has it, or else
+// something other.
+func setNote(set bool, other string) string {
+	if set {
+		return configNote
+	}
+	return other
+}
+
+func onOff(on bool, set func(bool)) []chip {
+	return []chip{{label: "On", active: on, do: func() { set(true) }}, {label: "Off", active: !on, do: func() { set(false) }}}
+}
+
+func (a *App) lookRows() []settingsRow {
 	s := &a.prefs
-	note := func(set bool, other string) string {
-		if set {
-			return configNote
-		}
-		return other
-	}
-	onOff := func(on bool, set func(bool)) []chip {
-		return []chip{{"On", on, func() { set(true) }}, {"Off", !on, func() { set(false) }}}
-	}
-	var modeChips, fitChips []chip
-	for m := range modes {
-		modeChips = append(modeChips, chip{m.String(), a.readingMode() == m, func() { a.setMode(m) }})
-	}
-	for f := range fits {
-		fitChips = append(fitChips, chip{f.String(), a.pageFit() == f, func() { a.setFit(f) }})
-	}
 	size := *s.CoverSize
 	theme := func(label, name string) chip {
-		return chip{label, s.Theme == name || (s.Theme == "" && name == "default"), func() { a.setTheme(name) }}
+		return chip{label: label, active: s.Theme == name || (s.Theme == "" && name == "default"), do: func() { a.setTheme(name) }}
 	}
 	themes := []chip{theme("Default", "default"), theme("Light", "light")}
 	if t := s.schemes.Tinty; t != nil {
@@ -324,73 +372,83 @@ func (a *App) settingsRows() []settingsRow {
 		themes = append(themes, theme(t.Name, s.config.Theme))
 	}
 	rows := []settingsRow{
-		{title: "Look"},
-		{"Theme", note(s.config.Theme != "", ""), themes},
-		{"Size of the covers", note(s.config.CoverSize != nil, ""), []chip{
-			{"Smaller", size < 0, func() { a.setCoverSize(size - 1) }},
-			{"Normal", size == 0, func() { a.setCoverSize(0) }},
-			{"Larger", size > 0, func() { a.setCoverSize(size + 1) }},
+		{"Theme", setNote(s.config.Theme != "", ""), themes},
+		{"Size of the covers", setNote(s.config.CoverSize != nil, ""), []chip{
+			{label: "Smaller", active: size < 0, do: func() { a.setCoverSize(size - 1) }},
+			{label: "Normal", active: size == 0, do: func() { a.setCoverSize(0) }},
+			{label: "Larger", active: size > 0, do: func() { a.setCoverSize(size + 1) }},
 		}},
-		{"Rounded corners", note(s.config.RoundedCorners != nil, ""), onOff(rounded, a.setRounded)},
+		{"Rounded corners", setNote(s.config.RoundedCorners != nil, ""), onOff(rounded, a.setRounded)},
 	}
 	if len(a.servers) > 0 {
 		var tabs []chip
 		for i := -1; i < len(a.servers); i++ {
 			hidden := a.isHidden(i)
-			tabs = append(tabs, chip{a.tab(i).label, !hidden, func() { a.hideTab(i, !hidden) }})
+			tabs = append(tabs, chip{label: a.tab(i).label, active: !hidden, do: func() { a.hideTab(i, !hidden) }})
 		}
-		rows = append(rows, settingsRow{"Tabs at the top", note(s.config.HiddenTabs != nil, "Select one to show or hide it"), tabs})
+		rows = append(rows, settingsRow{"Tabs at the top", setNote(s.config.HiddenTabs != nil, "Select one to show or hide it"), tabs})
 	}
-	rows = append(rows, []settingsRow{
-		{title: "Reading"},
-		{"Pages", note(s.config.ReadingMode != "", ""), modeChips},
-		{"Fit", note(s.config.Fit != "", "Not for webtoons"), fitChips},
-		{"Blur the thumbnails of unread pages", note(s.config.BlurThumbnails != nil, ""), onOff(a.Blur, a.setBlur)},
-		{"But not the one under the pointer", note(s.config.SharpOnHover != nil, ""), onOff(a.SharpOnHover, a.setSharp)},
-	}...)
-	for _, g := range keys.Groups {
-		rows = append(rows, settingsRow{title: "Keys: " + strings.ToLower(g.Name[:1]) + g.Name[1:], note: "Select a key to remove it"})
-		for _, i := range g.Actions {
-			_, set := s.config.Keys[string(i.Action)]
-			row := settingsRow{title: i.Text, note: note(set, "")}
-			for _, k := range a.in.keys.Keys(i.Action) {
-				row.chips = append(row.chips, chip{shown(k), false, func() {
-					a.setKeys(a.in.keys.Take(i.Action, k))
-					a.panel.message = ""
-				}})
-			}
-			if a.panel.asking == i.Action {
-				row.chips = append(row.chips, chip{"Press a key…", true, func() { a.panel.asking = "" }})
-			} else {
-				row.chips = append(row.chips, chip{"Add", false, func() {
-					a.panel.asking, a.panel.message = i.Action, "Press a key, or Escape to cancel"
-				}})
-			}
-			if a.in.keys.Changed(i.Action) {
-				row.chips = append(row.chips, chip{"Reset", false, func() {
-					a.setKeys(a.in.keys.Reset(i.Action))
-					a.panel.message = ""
-				}})
-			}
-			rows = append(rows, row)
+	return rows
+}
+
+func (a *App) readingRows() []settingsRow {
+	c := &a.prefs.config
+	var modeChips, fitChips []chip
+	for m := range modes {
+		modeChips = append(modeChips, chip{label: m.String(), active: a.readingMode() == m, do: func() { a.setMode(m) }})
+	}
+	for f := range fits {
+		fitChips = append(fitChips, chip{label: f.String(), active: a.pageFit() == f, do: func() { a.setFit(f) }})
+	}
+	return []settingsRow{
+		{"Pages", setNote(c.ReadingMode != "", ""), modeChips},
+		{"Fit", setNote(c.Fit != "", "Not for webtoons"), fitChips},
+		{"Blur the thumbnails of unread pages", setNote(c.BlurThumbnails != nil, ""), onOff(a.Blur, a.setBlur)},
+		{"But not the one under the pointer", setNote(c.SharpOnHover != nil, ""), onOff(a.SharpOnHover, a.setSharp)},
+	}
+}
+
+// keyRows has one group of keys at a time, because there are many.
+func (a *App) keyRows() []settingsRow {
+	p := &a.panel
+	var groups []chip
+	for i, g := range keys.Groups {
+		groups = append(groups, chip{label: g.Name, active: i == p.group, do: func() {
+			a.showSettings(keysTab, i)
+			p.col = i
+		}})
+	}
+	rows := []settingsRow{{"Keys for", "Select to remove, point at a row to add", groups}}
+	for _, i := range keys.Groups[p.group].Actions {
+		_, set := a.prefs.config.Keys[string(i.Action)]
+		row := settingsRow{title: i.Text, note: setNote(set, "")}
+		for _, k := range a.in.keys.Keys(i.Action) {
+			row.chips = append(row.chips, chip{label: shown(k), do: func() {
+				a.setKeys(a.in.keys.Take(i.Action, k))
+				p.message = ""
+			}})
 		}
+		if p.asking == i.Action {
+			row.chips = append(row.chips, chip{label: "Press a key…", active: true, do: func() { p.asking = "" }})
+		} else {
+			row.chips = append(row.chips, chip{label: "Add", extra: true, do: func() {
+				p.asking, p.message = i.Action, "Press a key, or Escape to cancel"
+			}})
+		}
+		if a.in.keys.Changed(i.Action) {
+			row.chips = append(row.chips, chip{label: "Reset", extra: true, do: func() {
+				a.setKeys(a.in.keys.Reset(i.Action))
+				p.message = ""
+			}})
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
 
 func (a *App) moveInSettings(action keys.Action) {
 	p, rows := &a.panel, a.settingsRows()
-	move := func(by int) {
-		step := 1
-		if by < 0 {
-			step, by = -1, -by
-		}
-		for i := p.row + step; i >= 0 && i < len(rows) && by > 0; i += step {
-			if len(rows[i].chips) > 0 {
-				p.row, by = i, by-1
-			}
-		}
-	}
+	move := func(by int) { p.row = min(max(p.row+by, 0), len(rows)-1) }
 	switch action {
 	case keys.Up:
 		move(-1)
@@ -417,11 +475,40 @@ func (a *App) moveInSettings(action keys.Action) {
 	p.reveal = true
 }
 
+func (a *App) layoutSettingsTabs(gtx layout.Context) {
+	p := &a.panel
+	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			var row []layout.FlexChild
+			for i := range p.tabs {
+				b := &p.tabs[i]
+				b.active = i == p.tab
+				row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, a.th) })
+				}))
+			}
+			return layout.Inset{Left: 12, Right: 12, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{}.Layout(gtx, row...)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			a.layoutSettings(gtx)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}),
+	)
+	for i := range p.tabs {
+		if p.tabs[i].clicked && i != p.tab {
+			a.showSettings(i, p.group)
+			break
+		}
+	}
+}
+
 func (a *App) layoutSettings(gtx layout.Context) {
 	p, rows := &a.panel, a.settingsRows()
 	if pos := &p.list.Position; p.reveal {
 		if p.reveal = false; p.row <= pos.First {
-			pos.First, pos.Offset = max(p.row-1, 0), 0 // With the heading, if there is one.
+			pos.First, pos.Offset = max(p.row-1, 0), 0
 		} else if last := pos.First + pos.Count - 2; p.row > last {
 			pos.First += p.row - last
 		}
@@ -429,45 +516,21 @@ func (a *App) layoutSettings(gtx layout.Context) {
 	}
 	var do func()
 	scrolling(a.th, &p.list).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-		r := rows[i]
-		inset := layout.Inset{Left: 16, Right: 16, Top: 3, Bottom: 3}
-		if len(r.chips) == 0 {
-			inset.Top, inset.Bottom = 14, 4
+		hover := p.hovers[i]
+		if hover == nil {
+			hover = new(gesture.Hover)
+			p.hovers[i] = hover
 		}
-		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			width := gtx.Constraints.Max.X
-			left := gtx
-			left.Constraints.Min = image.Point{}
-			left.Constraints.Max.X = width * 2 / 5
-			if len(r.chips) == 0 {
-				left.Constraints.Max.X = width
-			}
-			label := layout.Flex{Axis: layout.Vertical}.Layout(left,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := material.Label(a.th, 14, r.title)
-					top := unit.Dp(5) // Level with the chips.
-					if len(r.chips) == 0 {
-						l.Color, l.Font.Weight, top = colAccent, font.Bold, 0
-					}
-					return layout.Inset{Top: top}.Layout(gtx, l.Layout)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if r.note == "" {
-						return layout.Dimensions{}
-					}
-					l := material.Label(a.th, 12, r.note)
-					l.Color = colDim
-					return l.Layout(gtx)
-				}),
-			)
-			x0 := width*2/5 + gtx.Dp(12)
-			right := gtx
-			right.Constraints = layout.Constraints{Max: image.Pt(max(width-x0, 1), gtx.Constraints.Max.Y)}
-			at := op.Offset(image.Pt(x0, 0)).Push(gtx.Ops)
-			h := a.layoutChips(right, i, r.chips, &do)
-			at.Pop()
-			return layout.Dimensions{Size: image.Pt(width, max(label.Size.Y, h))}
+		on := hover.Update(gtx.Source) || i == p.row
+		macro := op.Record(gtx.Ops)
+		dims := layout.Inset{Left: 16, Right: 16, Top: 5, Bottom: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return a.layoutSettingsRow(gtx, i, rows[i], on, &do)
 		})
+		call := macro.Stop()
+		defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+		hover.Add(gtx.Ops)
+		call.Add(gtx.Ops)
+		return dims
 	})
 	if do != nil {
 		do()
@@ -475,12 +538,45 @@ func (a *App) layoutSettings(gtx layout.Context) {
 	}
 }
 
+// layoutSettingsRow draws a row, with all of its chips if the user is on it.
+func (a *App) layoutSettingsRow(gtx layout.Context, i int, r settingsRow, on bool, do *func()) layout.Dimensions {
+	width := gtx.Constraints.Max.X
+	left := gtx
+	left.Constraints.Min = image.Point{}
+	left.Constraints.Max.X = width * 2 / 5
+	label := layout.Flex{Axis: layout.Vertical}.Layout(left,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			// Level with the chips.
+			return layout.Inset{Top: 5}.Layout(gtx, material.Label(a.th, 14, r.title).Layout)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if r.note == "" {
+				return layout.Dimensions{}
+			}
+			l := material.Label(a.th, 12, r.note)
+			l.Color = colDim
+			return l.Layout(gtx)
+		}),
+	)
+	x0 := width*2/5 + gtx.Dp(12)
+	right := gtx
+	right.Constraints = layout.Constraints{Max: image.Pt(max(width-x0, 1), gtx.Constraints.Max.Y)}
+	at := op.Offset(image.Pt(x0, 0)).Push(gtx.Ops)
+	h := a.layoutChips(right, i, r.chips, on, do)
+	at.Pop()
+	return layout.Dimensions{Size: image.Pt(width, max(label.Size.Y, h))}
+}
+
 // layoutChips draws the chips of a row, on more lines if needed. It returns
-// their height.
-func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, do *func()) int {
+// their height. Without all, the extra ones are left out.
+func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, do *func()) int {
 	p := &a.panel
-	x, y, line, space := 0, 0, 0, gtx.Dp(6)
+	// A row without keys is as high as the others.
+	x, y, line, space := 0, 0, gtx.Dp(26), gtx.Dp(6)
 	for i, c := range chips {
+		if c.extra && !all {
+			continue
+		}
 		id := [2]int{row, i}
 		click := p.clicks[id]
 		if click == nil {
