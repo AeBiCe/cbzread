@@ -13,6 +13,9 @@ import (
 // Entry is a comic found by Scan.
 type Entry struct {
 	Path string
+	// ID identifies the comic even if the file moves; see File.Fingerprint. It
+	// is empty if the file cannot be read.
+	ID string
 	// Group is the series the comic belongs to: the one it names itself or,
 	// failing that, the folder it is in. It is empty if there is neither.
 	Group string
@@ -38,7 +41,7 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 			e.Err = err
 			e.Info.Title = titleFromPath(p)
 		} else {
-			e.Info, e.Pages = b.Info(), b.PageCount()
+			e.ID, e.Info, e.Pages = b.Fingerprint(), b.Info(), b.PageCount()
 			b.Close()
 		}
 		e.Group = e.Info.Series

@@ -5,6 +5,9 @@ package comic
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -169,6 +172,18 @@ func (b *File) Page(ctx context.Context, n, _ int) ([]byte, error) {
 		return nil, fmt.Errorf("page %d out of range", n)
 	}
 	return readEntry(b.pages[n], MaxPageBytes)
+}
+
+// Fingerprint identifies the comic by its pages. It stays the same when the
+// file is moved or renamed, or its metadata changes. Reading it is quick,
+// because the archive's directory has a checksum of every page.
+func (b *File) Fingerprint() string {
+	h := sha256.New()
+	for _, p := range b.pages {
+		binary.Write(h, binary.LittleEndian, p.CRC32)
+		binary.Write(h, binary.LittleEndian, p.UncompressedSize64)
+	}
+	return "cbz:" + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // PageHeader returns up to the first 64 KiB of page n, enough to find the

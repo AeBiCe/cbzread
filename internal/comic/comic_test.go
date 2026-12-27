@@ -87,6 +87,24 @@ func TestComicInfo(t *testing.T) {
 	}
 }
 
+func TestFingerprint(t *testing.T) {
+	id := func(items ...item) string {
+		b, err := Open(write(t, "x.cbz", zipBytes(t, items...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+		return b.Fingerprint()
+	}
+	same := id(item{"1.jpg", "a"}, item{"2.jpg", "b"})
+	if id(item{"x/01.jpg", "a"}, item{"x/02.jpg", "b"}, item{"ComicInfo.xml", "<ComicInfo/>"}) != same {
+		t.Error("names or metadata changed it")
+	}
+	if id(item{"1.jpg", "b"}, item{"2.jpg", "a"}) == same || id(item{"1.jpg", "a"}) == same {
+		t.Error("different pages have the same one")
+	}
+}
+
 func TestBadInfoIsIgnored(t *testing.T) {
 	for _, x := range []string{
 		"", "<ComicInfo", "<Other/>", strings.Repeat("<a>", 100000),
