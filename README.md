@@ -4,7 +4,7 @@ A small, native comic book reader for Wayland. It reads CBZ files, and streams
 comics from servers such as Kavita without downloading them.
 
     cbzread ~/Comics              # browse a folder
-    cbzread "Some Comic.cbz"      # open one comic
+    cbzread "Some Comic.cbz"      # read one comic, from where you left off
 
 The package has an entry for your app launcher, which can also open `.cbz` files
 from a file manager. In the library, `o` or the "Open…" button shows a picker for

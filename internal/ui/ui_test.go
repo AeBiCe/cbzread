@@ -528,13 +528,45 @@ func TestZoom(t *testing.T) {
 	d.want("wheel zoom", viewReader, 0)
 }
 
+func TestOpenFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.cbz")
+	makeComic(t, p, "", 6, image.Pt(400, 600))
+	d := newDriver(t, p)
+	d.settle()
+	d.want("a file", viewReader, 0)
+	d.press(key.NameRightArrow, key.NameRightArrow)
+	d.want("two pages on", viewReader, 2)
+	d.press("Q")
+	d.want("back", viewComic, 0)
+
+	open := func(root string) *driver {
+		again := newDriver(t, root)
+		again.a.Close()
+		again.a = New([]string{root}, "", d.a.progress, d.a.host)
+		t.Cleanup(again.a.Close)
+		again.settle()
+		return again
+	}
+	open(p).want("continues", viewReader, 2)
+	open(dir).want("a folder with one comic", viewComic, 0)
+
+	broken := filepath.Join(dir, "b.cbz")
+	if err := os.WriteFile(broken, []byte("not a comic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d := open(broken); d.a.view == viewReader || len(d.a.problems) == 0 {
+		t.Errorf("a broken file: view %d, problems %v", d.a.view, d.a.problems)
+	}
+}
+
 func TestWebtoon(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "w.cbz")
 	makeComic(t, p, "", 6, image.Pt(400, 3000))
 	d := newDriver(t, p)
 	d.settle()
-	d.want("a single comic opens itself", viewComic, 0)
-	d.press(key.NameReturn, "3")
+	d.want("a comic opened by name", viewReader, 0)
+	d.press("3")
 	d.want("start", viewReader, 0)
 	d.shot("webtoon-top")
 	r := &d.a.reader

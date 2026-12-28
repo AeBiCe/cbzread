@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"log"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -134,8 +135,8 @@ type App struct {
 }
 
 // New returns the UI and starts looking for comics in roots. If only one comic
-// is found, it is opened straight away. The empty text is shown if there are
-// none.
+// is found, its page is shown straight away, or the comic itself if roots names
+// its file rather than a folder. The empty text is shown if there are none.
 func New(roots []string, empty string, store *progress.Store, host Host) *App {
 	th := material.NewTheme()
 	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
@@ -279,7 +280,9 @@ func (a *App) Layout(gtx layout.Context) {
 		a.started = true
 		if a.comics == 1 && a.view == viewLibrary {
 			a.openSeries(0)
-			a.openComic(a.library[0], 0)
+			if a.openComic(a.library[0], 0) && len(a.roots) == 1 && isFile(a.roots[0]) {
+				a.startReading(a.resumePage())
+			}
 		}
 	}
 	// Everything is inside this area, so it sees all presses without keeping
@@ -315,6 +318,11 @@ func (a *App) Layout(gtx layout.Context) {
 		a.openPanel(settingsPanel)
 	}
 	a.cache.EndFrame()
+}
+
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // mouseBack goes back with the mouse's back button. At the top it does nothing:
