@@ -33,6 +33,7 @@ const (
 	Cover
 	Small   // smaller than a thumbnail
 	Blurred // a thumbnail that does not give the story away
+	Large   // for enlarging a part of it
 )
 
 // Key identifies one use of a page.
@@ -233,8 +234,9 @@ func (c *Cache) work() {
 	}
 }
 
-func (c *Cache) load(r *request) (*Image, error) {
-	data, err := r.fetch(c.ctx)
+// Decode loads an image without keeping it, scaled down if needed to fit box.
+func (c *Cache) Decode(ctx context.Context, fetch Fetch, box image.Point) (*image.RGBA, error) {
+	data, err := fetch(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +249,11 @@ func (c *Cache) load(r *request) (*Image, error) {
 		return nil, err
 	}
 	defer c.release(n)
-	rgba, err := decode(data, r.box)
+	return decode(data, box)
+}
+
+func (c *Cache) load(r *request) (*Image, error) {
+	rgba, err := c.Decode(c.ctx, r.fetch, r.box)
 	if err != nil {
 		return nil, err
 	}

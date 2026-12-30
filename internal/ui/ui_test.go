@@ -84,6 +84,7 @@ func newDriver(t *testing.T, roots ...string) *driver {
 		Invalidate: func() {}, SetTitle: func(string) {},
 		ToggleFullscreen: func() { d.full++ }, Quit: func() { d.quit++ },
 	})
+	d.a.find = nil // It is slow, and tests that need it have their own.
 	t.Cleanup(d.a.Close)
 	return d
 }

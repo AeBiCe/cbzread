@@ -99,6 +99,8 @@ type reader struct {
 	showPane bool
 	pane     grid // thumbnails beside the page
 
+	guide guide
+
 	slider  gesture.Drag
 	topTag  bool
 	downTag bool
@@ -197,6 +199,7 @@ func (a *App) layoutReading(gtx layout.Context) {
 
 	area := clip.Rect{Max: view}.Push(gtx.Ops)
 	a.animate(gtx)
+	r.guide.areas = r.guide.areas[:0]
 	if r.mode == webtoon {
 		a.layoutStrip(gtx)
 	} else {
@@ -206,6 +209,7 @@ func (a *App) layoutReading(gtx layout.Context) {
 			r.at = float32(a.reached()) / float32(n-1)
 		}
 	}
+	a.layoutGuide(gtx)
 	// This goes on top, so that all input comes here and none to the list.
 	event.Op(gtx.Ops, r)
 	if idle := gtx.Now.Sub(r.moved); idle >= hideAfter {
@@ -396,7 +400,9 @@ func (a *App) layoutPage(gtx layout.Context) {
 	case img == nil && img2 == nil:
 		a.centered(gtx, fmt.Sprintf("Loading page %d", first+1))
 	case last == first:
-		drawImage(gtx, img, r.place(pix.Fit(img.Size, full), view))
+		area := r.place(pix.Fit(img.Size, full), view)
+		drawImage(gtx, img, area)
+		r.guide.areas = append(r.guide.areas, pageArea{first, area})
 	default:
 		// Both get the same height.
 		shape := func(i int, img, other *pix.Image) float64 {
@@ -415,6 +421,7 @@ func (a *App) layoutPage(gtx layout.Context) {
 		right.Min.X = left.Max.X
 		a.halfPage(gtx, img, err, first, left)
 		a.halfPage(gtx, img2, err2, last, right)
+		r.guide.areas = append(r.guide.areas, pageArea{first, left}, pageArea{last, right})
 	}
 	for _, i := range []int{last + 1, last + 2, first - 1, first - 2} {
 		if i >= 0 && i < b.PageCount() && (r.mode == twoPages || i != first-2) {
@@ -614,9 +621,17 @@ func (a *App) readerKeys(gtx layout.Context) {
 		action, ok := a.in.next(gtx, keys.Left, keys.Right, keys.Up, keys.Down, keys.PageUp, keys.PageDown,
 			keys.HalfUp, keys.HalfDown, keys.First, keys.Last, keys.Select,
 			keys.OnePage, keys.TwoPages, keys.Webtoon, keys.NextMode, keys.ShiftPairs, keys.Fit, keys.NextIssue, keys.PreviousIssue,
-			keys.Thumbnails, keys.Bars, keys.ZoomIn, keys.ZoomOut, keys.ZoomReset)
+			keys.Thumbnails, keys.Bars, keys.ZoomIn, keys.ZoomOut, keys.ZoomReset, keys.NextBubble, keys.PreviousBubble)
 		if !ok {
 			return
+		}
+		if r.guide.on {
+			switch action {
+			case keys.Right, keys.Down, keys.PageDown, keys.Select:
+				action = keys.NextBubble
+			case keys.Left, keys.Up, keys.PageUp:
+				action = keys.PreviousBubble
+			}
 		}
 		height := float32(gtx.Constraints.Max.Y)
 		screen := height * 0.85
@@ -666,6 +681,10 @@ func (a *App) readerKeys(gtx layout.Context) {
 			if a.atEnd() {
 				a.readBeside(1)
 			}
+		case keys.NextBubble:
+			a.stepBubble(1)
+		case keys.PreviousBubble:
+			a.stepBubble(-1)
 		case keys.Thumbnails:
 			r.togglePane()
 		case keys.ZoomIn:
@@ -737,7 +756,7 @@ func (a *App) readerPointer(gtx layout.Context) {
 				r.last = r.last.Sub(layout.FPt(d))
 			}
 		case pointer.Release:
-			if r.pressed && !r.dragging {
+			if r.pressed && !r.dragging && !a.clickBubble(gtx, e.Position.Round()) {
 				a.clickPage(e.Position.X / view.X)
 			}
 			r.pressed, r.dragging = false, false

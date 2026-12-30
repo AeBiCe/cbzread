@@ -62,6 +62,10 @@ const (
 	ZoomIn        Action = "zoom_in"
 	ZoomOut       Action = "zoom_out"
 	ZoomReset     Action = "zoom_reset"
+
+	// These only exist if the program can find bubbles; see bubbles.go.
+	NextBubble     Action = "next_bubble"
+	PreviousBubble Action = "previous_bubble"
 )
 
 // place is a set of parts of the program where an action works. The same key

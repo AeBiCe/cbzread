@@ -11,6 +11,7 @@
     {
       packages = each (pkgs: {
         default = pkgs.callPackage ./package.nix { };
+        bubbles = pkgs.callPackage ./package.nix { withBubbles = true; };
       });
 
       devShells = each (pkgs: {

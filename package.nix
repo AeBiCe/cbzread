@@ -1,4 +1,6 @@
-{ lib, buildGoModule, pkg-config, wayland, libxkbcommon, libGL, patchelf, imagemagick }:
+{ lib, buildGoModule, pkg-config, wayland, libxkbcommon, libGL, patchelf, imagemagick
+, withBubbles ? false # can enlarge speech bubbles; much larger
+}:
 
 buildGoModule {
   pname = "cbzread";
@@ -19,10 +21,10 @@ buildGoModule {
       ./link.go
     ];
   };
-  vendorHash = "sha256-FXagt3mBvDrADFqBl8nJDWFqBmNDZjNsSaino+uGtZE=";
+  vendorHash = "sha256-Yqi5hTkpWAjI3b5FceecLHq69pfL5hToITOtG7sQiDQ=";
 
   # Wayland with OpenGL ES only.
-  tags = [ "nox11" "novulkan" ];
+  tags = [ "nox11" "novulkan" ] ++ lib.optional withBubbles "bubbles";
   ldflags = [ "-s" "-w" ];
 
   nativeBuildInputs = [ pkg-config patchelf imagemagick ];

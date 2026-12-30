@@ -199,6 +199,22 @@ or, in `nix develop` or `devenv shell`:
     go build -tags nox11,novulkan
     go test -tags nox11,novulkan ./...
 
+### Speech bubbles
+
+An experiment: with the tag `bubbles`, cbzread finds the speech bubbles on a page
+and enlarges them one at a time.
+
+    nix build .#bubbles
+    go build -tags nox11,novulkan,bubbles
+
+`z` goes to the next bubble and `Z` to the previous one. After the first, the
+arrow keys and `Space` do the same, until `Escape`. Clicking on a bubble enlarges
+it too. It does not work in webtoon mode, and expects comics that are read from
+left to right. The order is a guess, and can be wrong if panels overlap.
+
+It all happens on this computer, inside the sandbox. A normal build has none of
+it: neither the model (see `internal/bubbles/README.md`) nor the library.
+
 After changing `go.mod`, set `vendorHash` in `package.nix` to the hash that
 `nix build` reports.
 

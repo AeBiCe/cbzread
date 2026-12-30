@@ -25,6 +25,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"cbzread/internal/bubbles"
 	"cbzread/internal/comic"
 	"cbzread/internal/keys"
 	"cbzread/internal/pix"
@@ -132,6 +133,8 @@ type App struct {
 	fit       button
 	window    bool // tag for the mouse buttons that work everywhere
 	thumbs    button
+	find      findFunc // finds speech bubbles, or nil
+	finding   bool
 }
 
 // New returns the UI and starts looking for comics in roots. If only one comic
@@ -147,6 +150,9 @@ func New(roots []string, empty string, store *progress.Store, host Host) *App {
 		previous: button{label: "Previous"}, next: button{label: "Next"}, nextIssue: button{primary: true},
 		open: button{label: "Open…"}, menu: button{icon: bars},
 		resume: grid{tiles: true},
+	}
+	if bubbles.Available {
+		a.find = bubbles.Find
 	}
 	a.Configure(settings.Settings{}, Schemes{}, nil)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
@@ -394,6 +400,12 @@ func (a *App) globalKeys(gtx layout.Context) {
 func (a *App) goBack() {
 	switch a.view {
 	case viewReader:
+		if open := a.reader.guide.open(); a.reader.guide.on {
+			a.reader.guide.stop()
+			if open {
+				break
+			}
+		}
 		a.saveProgress(time.Time{}, true)
 		a.pages.grid.sel(a.reader.page)
 		a.view = viewComic
@@ -542,13 +554,16 @@ type openBook struct {
 	// preview shows a cover until the first page has loaded. It may be nil.
 	preview func(box image.Point) *pix.Image
 
+	ctx     context.Context       // until it is closed
+	bubbles map[int][]bubbles.Box // by page, as far as they are known
+
 	mu    sync.Mutex
 	sizes []image.Point
 }
 
 func newOpenBook(ctx context.Context, f comic.Book, save func(int) error, invalidate func()) *openBook {
 	ctx, cancel := context.WithCancel(ctx)
-	b := &openBook{Book: f, cancel: cancel, save: save, sizes: make([]image.Point, f.PageCount())}
+	b := &openBook{Book: f, ctx: ctx, cancel: cancel, save: save, sizes: make([]image.Point, f.PageCount()), bubbles: map[int][]bubbles.Box{}}
 	local, ok := f.(*comic.File)
 	if !ok {
 		return b // It would mean fetching every page.
