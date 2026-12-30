@@ -72,7 +72,7 @@ func Find(ctx context.Context, page *image.RGBA) (found []Box, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return newGaps(page).order(choose(all)), nil
+	return order(page, choose(all)), nil
 }
 
 // anchors are the places that the model looks at, in three sizes.

@@ -210,7 +210,7 @@ and enlarges them one at a time.
 `z` goes to the next bubble and `Z` to the previous one. After the first, the
 arrow keys and `Space` do the same, until `Escape`. Clicking on a bubble enlarges
 it too. It does not work in webtoon mode, and expects comics that are read from
-left to right. The order is a guess, and can be wrong if panels overlap.
+left to right. The order comes from the borders of the panels, and can be wrong in unusual layouts.
 
 It all happens on this computer, inside the sandbox. A normal build has none of
 it: neither the model (see `internal/bubbles/README.md`) nor the library.

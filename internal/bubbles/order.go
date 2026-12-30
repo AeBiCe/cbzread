@@ -42,14 +42,17 @@ func choose(all []candidate) []Box {
 }
 
 // gaps looks for the space between panels.
-type gaps struct{ page *image.Gray }
+type gaps struct {
+	page *image.Gray
+	leaf func([]Box) []Box // orders boxes that have no gap between them
+}
 
 func newGaps(page image.Image) gaps {
 	const width = 500
 	size := page.Bounds().Size()
 	g := image.NewGray(image.Rect(0, 0, width, min(max(size.Y*width/max(size.X, 1), 1), 10*width)))
 	draw.BiLinear.Scale(g, g.Bounds(), page, page.Bounds(), draw.Src, nil)
-	return gaps{g}
+	return gaps{g, byPlace}
 }
 
 // plain reports whether a row or column of r is black, or white, all along.
@@ -70,8 +73,14 @@ func (g gaps) plain(r image.Rectangle, at int, row bool) bool {
 	return max(black, white)*100 >= n*97
 }
 
-// order puts boxes in the order to read them, for comics that are read from left
-// to right.
+// order puts the bubbles of a page in the order to read them, for comics that are
+// read from left to right.
+func order(page image.Image, all []Box) []Box {
+	g := newGaps(page)
+	g.leaf = newBorders(page, all).order
+	return g.order(all)
+}
+
 func (g gaps) order(all []Box) []Box { return g.split(all, g.page.Bounds()) }
 
 // split orders the boxes in r, a part of the page. It divides that at a gap
@@ -100,7 +109,7 @@ func (g gaps) split(all []Box, r image.Rectangle) []Box {
 			return append(g.split(before, first), g.split(after, second)...)
 		}
 	}
-	return byPlace(all)
+	return g.leaf(all)
 }
 
 func (b Box) span(row bool) (from, to float32) {
