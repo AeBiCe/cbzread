@@ -21,7 +21,7 @@ func TestBubbles(t *testing.T) {
 	d.settle()
 	d.press(key.NameHome)
 	d.click(550, 400) // Hides the bars.
-	d.a.find = func(context.Context, *image.RGBA) ([]bubbles.Box, error) {
+	d.a.find = func(context.Context, *image.RGBA, bool) ([]bubbles.Box, error) {
 		return []bubbles.Box{{X0: 0.1, Y0: 0.1, X1: 0.3, Y1: 0.2}, {X0: 0.6, Y0: 0.5, X1: 0.9, Y1: 0.6}}, nil
 	}
 	g := &d.a.reader.guide
@@ -74,6 +74,37 @@ func TestBubbles(t *testing.T) {
 	step(1)
 	step(1)
 	want("the end", 3, 2, false)
+}
+
+func TestBubbleOrder(t *testing.T) {
+	for manga, want := range map[string]bool{"": false, "Yes": false, "YesAndRightToLeft": true} {
+		p := filepath.Join(t.TempDir(), "b.cbz")
+		makeComic(t, p, "<Manga>"+manga+"</Manga>", 2, image.Pt(600, 900))
+		d := newDriver(t, p)
+		d.settle()
+		var got []bool
+		d.a.find = func(_ context.Context, _ *image.RGBA, rightToLeft bool) ([]bubbles.Box, error) {
+			got = append(got, rightToLeft)
+			return []bubbles.Box{{X0: 0.1, Y0: 0.1, X1: 0.3, Y1: 0.2}}, nil
+		}
+		last := func(what string, want bool) {
+			t.Helper()
+			got = nil
+			d.press(key.NameHome)
+			d.a.stepBubble(1)
+			d.later()
+			if len(got) == 0 || got[0] != want {
+				t.Errorf("%q, %s: got %v, want %v", manga, what, got, want)
+			}
+		}
+		last("automatic", want)
+		d.a.setBubbleOrder("right-to-left")
+		last("right to left", true)
+		d.a.setBubbleOrder("left-to-right")
+		last("left to right", false)
+		d.a.setBubbleOrder("auto")
+		last("automatic again", want)
+	}
 }
 
 // later lets a bubble finish growing.

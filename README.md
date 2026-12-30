@@ -44,6 +44,7 @@ last until you quit.
 | `theme` | See below |
 | `reading_mode` | `one-page`, `two-pages` or `webtoon` |
 | `fit` | `page`, `width` or `height` |
+| `bubble_order` | `auto`, `left-to-right` or `right-to-left`, see [Speech bubbles](#speech-bubbles) |
 | `cover_size` | From -2 to 5; 0 is normal |
 | `rounded_corners` | Whether buttons and the like have round corners; `true` unless set |
 | `blur_thumbnails` | Whether unread pages are blurred on a comic's page; `true` unless set |
@@ -209,8 +210,12 @@ and enlarges them one at a time.
 
 `z` goes to the next bubble and `Z` to the previous one. After the first, the
 arrow keys and `Space` do the same, until `Escape`. Clicking on a bubble enlarges
-it too. It does not work in webtoon mode, and expects comics that are read from
-left to right. The order comes from the borders of the panels, and can be wrong in unusual layouts.
+it too. It does not work in webtoon mode. The order comes from the borders of the
+panels, and can be wrong in unusual layouts.
+
+Manga whose `ComicInfo.xml` has `<Manga>YesAndRightToLeft</Manga>` is read from
+right to left. Comics streamed from a server do not say that; for those, there is
+a setting. It is only about the bubbles, and does not turn pages the other way.
 
 It all happens on this computer, inside the sandbox. A normal build has none of
 it: neither the model (see `internal/bubbles/README.md`) nor the library.

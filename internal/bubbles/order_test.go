@@ -57,8 +57,15 @@ func TestOrder(t *testing.T) {
 		for range 20 {
 			got := slices.Clone(c.want)
 			rand.Shuffle(len(got), func(i, j int) { got[i], got[j] = got[j], got[i] })
-			if got = order(c.page, got); !slices.Equal(got, c.want) {
+			if got = order(c.page, got, false); !slices.Equal(got, c.want) {
 				t.Errorf("%s: got %v, want %v", name, got, c.want)
+				break
+			}
+			// Mirrored, that is a page of a manga.
+			manga, want := mirrorBoxes(got), mirrorBoxes(mirrorBoxes(mirrorBoxes(c.want)))
+			slices.Reverse(manga)
+			if manga = order(mirror(c.page), manga, true); !slices.Equal(manga, want) {
+				t.Errorf("%s, from right to left: got %v, want %v", name, manga, want)
 				break
 			}
 		}
@@ -72,12 +79,12 @@ func TestHostileOrder(t *testing.T) {
 		many = append(many, at(i%7*65, i/7*15))
 	}
 	for _, size := range []image.Point{{1, 1}, {1, 1280}, {1280, 1}, {500, 700}} {
-		if got := order(image.NewRGBA(image.Rectangle{Max: size}), slices.Clone(many)); len(got) != len(many) {
+		if got := order(image.NewRGBA(image.Rectangle{Max: size}), slices.Clone(many), true); len(got) != len(many) {
 			t.Errorf("%v: %d are left", size, len(got))
 		}
 	}
 	start := time.Now()
-	order(page(color.White), slices.Clone(many[:mostBubbles]))
+	order(page(color.White), slices.Clone(many[:mostBubbles]), false)
 	t.Log(time.Since(start))
 }
 

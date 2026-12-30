@@ -52,7 +52,7 @@ type spot struct {
 	box image.Rectangle
 }
 
-type findFunc func(context.Context, *image.RGBA) ([]bubbles.Box, error)
+type findFunc func(context.Context, *image.RGBA, bool) ([]bubbles.Box, error)
 
 // spots are the bubbles on screen, in reading order. They are not ok if some are
 // not known yet.
@@ -169,20 +169,20 @@ func (a *App) findBubbles(gtx layout.Context) {
 			continue
 		}
 		a.finding = true
-		find := a.find
+		find, rightToLeft, known := a.find, a.rightToLeft(b), b.bubbles
 		a.async(func() func() {
 			box := image.Pt(bubbleSource, bubbleSource)
 			img, err := a.cache.Decode(b.ctx, b.fetch(i, box.X), box)
 			var found []bubbles.Box
 			if err == nil {
-				found, err = find(b.ctx, img)
+				found, err = find(b.ctx, img, rightToLeft)
 			}
 			if err != nil && b.ctx.Err() == nil {
 				log.Printf("cannot look for bubbles on page %d: %v", i+1, err)
 			}
 			return func() {
 				a.finding = false
-				b.bubbles[i] = found
+				known[i] = found
 			}
 		})
 		return

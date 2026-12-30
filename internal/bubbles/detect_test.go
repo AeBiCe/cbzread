@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("BUBBLES_TRY") == "" {
 		os.Exit(m.Run())
 	}
-	found, err := Find(context.Background(), drawn())
+	found, err := Find(context.Background(), drawn(), false)
 	fmt.Println(len(found), err)
 	status, _ := os.ReadFile("/proc/self/status")
 	for line := range strings.Lines(string(status)) {
@@ -66,7 +66,7 @@ func drawn() *image.RGBA {
 }
 
 func TestFind(t *testing.T) {
-	found, err := Find(context.Background(), drawn())
+	found, err := Find(context.Background(), drawn(), false)
 	if err != nil || len(found) != 2 {
 		t.Fatalf("found %v, %v", found, err)
 	}
@@ -78,7 +78,7 @@ func TestFind(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Find(ctx, drawn()); err == nil {
+	if _, err := Find(ctx, drawn(), false); err == nil {
 		t.Error("it did not stop")
 	}
 }

@@ -53,9 +53,10 @@ type detector struct {
 	anchors     []float32
 }
 
-// Find finds the bubbles on a page, in reading order. It takes about a second,
+// Find finds the bubbles on a page, in reading order. Manga is read from right to
+// left. It takes about a second,
 // on all processors.
-func Find(ctx context.Context, page *image.RGBA) (found []Box, err error) {
+func Find(ctx context.Context, page *image.RGBA, rightToLeft bool) (found []Box, err error) {
 	// As with image decoders, a bug should cost one page only.
 	defer func() {
 		if r := recover(); r != nil {
@@ -72,7 +73,7 @@ func Find(ctx context.Context, page *image.RGBA) (found []Box, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return order(page, choose(all)), nil
+	return order(page, choose(all), rightToLeft), nil
 }
 
 // anchors are the places that the model looks at, in three sizes.

@@ -20,6 +20,7 @@ import (
 	"gioui.org/widget/material"
 
 	"cbzread/internal/keys"
+	"cbzread/internal/settings"
 )
 
 type panelKind int
@@ -400,12 +401,22 @@ func (a *App) readingRows() []settingsRow {
 	for f := range fits {
 		fitChips = append(fitChips, chip{label: f.String(), active: a.pageFit() == f, do: func() { a.setFit(f) }})
 	}
-	return []settingsRow{
+	rows := []settingsRow{
 		{"Pages", setNote(c.ReadingMode != "", ""), modeChips},
 		{"Fit", setNote(c.Fit != "", "Not for webtoons"), fitChips},
 		{"Blur the thumbnails of unread pages", setNote(c.BlurThumbnails != nil, ""), onOff(a.Blur, a.setBlur)},
 		{"But not the one under the pointer", setNote(c.SharpOnHover != nil, ""), onOff(a.SharpOnHover, a.setSharp)},
 	}
+	if a.find != nil {
+		var orders []chip
+		for i, label := range []string{"Automatic", "Left to right", "Right to left"} {
+			order := settings.Orders[i]
+			active := a.prefs.BubbleOrder == order || a.prefs.BubbleOrder == "" && i == 0
+			orders = append(orders, chip{label: label, active: active, do: func() { a.setBubbleOrder(order) }})
+		}
+		rows = append(rows, settingsRow{"Speech bubbles", setNote(c.BubbleOrder != "", "Automatic is left to right, unless the comic says otherwise"), orders})
+	}
+	return rows
 }
 
 // keyRows has one group of keys at a time, because there are many.

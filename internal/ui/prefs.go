@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"cbzread/internal/bubbles"
 	"cbzread/internal/keys"
 	"cbzread/internal/progress"
 	"cbzread/internal/settings"
@@ -81,6 +82,27 @@ func (a *App) setFit(f fit) {
 		a.reader.setFit(f)
 	}
 	a.choose(func(s *settings.Settings) { s.Fit = settings.Fits[f] })
+}
+
+// setBubbleOrder changes from which side speech bubbles are read.
+func (a *App) setBubbleOrder(order string) {
+	if a.book != nil {
+		// A search that is still running adds to the old map.
+		a.book.bubbles = map[int][]bubbles.Box{}
+		a.reader.guide.stop()
+	}
+	a.choose(func(s *settings.Settings) { s.BubbleOrder = order })
+}
+
+// rightToLeft is how the bubbles of a comic are read.
+func (a *App) rightToLeft(b *openBook) bool {
+	switch a.prefs.BubbleOrder {
+	case "left-to-right":
+		return false
+	case "right-to-left":
+		return true
+	}
+	return b.Info().RightToLeft
 }
 
 func (a *App) readingMode() mode {

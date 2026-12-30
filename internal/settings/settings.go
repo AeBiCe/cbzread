@@ -16,7 +16,9 @@ import (
 type Settings struct {
 	ReadingMode string `json:"reading_mode,omitempty"` // one of Modes
 	Fit         string `json:"fit,omitempty"`          // one of Fits
-	CoverSize   *int   `json:"cover_size,omitempty"`   // steps from the normal size
+	// BubbleOrder is one of Orders.
+	BubbleOrder string `json:"bubble_order,omitempty"`
+	CoverSize   *int   `json:"cover_size,omitempty"` // steps from the normal size
 	// BlurThumbnails hides what happens on the unread pages shown on a comic's
 	// own page. It is on unless turned off.
 	BlurThumbnails *bool `json:"blur_thumbnails,omitempty"`
@@ -49,6 +51,8 @@ const MinCoverSize, MaxCoverSize = -2, 5 // about 100 to 490 dp wide
 var (
 	Modes = []string{"one-page", "two-pages", "webtoon"}
 	Fits  = []string{"page", "width", "height"}
+	// Orders are for speech bubbles. The first asks the comic.
+	Orders = []string{"auto", "left-to-right", "right-to-left"}
 )
 
 // Check reports mistakes.
@@ -59,7 +63,7 @@ func (s Settings) Check() error {
 		}
 		return fmt.Errorf(`%q must be one of "%s"`, name, strings.Join(all, `", "`))
 	}
-	if err := cmp.Or(oneOf("reading_mode", s.ReadingMode, Modes), oneOf("fit", s.Fit, Fits), s.Keys.Check()); err != nil {
+	if err := cmp.Or(oneOf("reading_mode", s.ReadingMode, Modes), oneOf("fit", s.Fit, Fits), oneOf("bubble_order", s.BubbleOrder, Orders), s.Keys.Check()); err != nil {
 		return err
 	}
 	if n := s.CoverSize; n != nil && (*n < MinCoverSize || *n > MaxCoverSize) {
@@ -83,6 +87,7 @@ func (s Settings) Over(below Settings) Settings {
 	return Settings{
 		ReadingMode:    cmp.Or(s.ReadingMode, below.ReadingMode),
 		Fit:            cmp.Or(s.Fit, below.Fit),
+		BubbleOrder:    cmp.Or(s.BubbleOrder, below.BubbleOrder),
 		CoverSize:      cmp.Or(s.CoverSize, below.CoverSize),
 		BlurThumbnails: cmp.Or(s.BlurThumbnails, below.BlurThumbnails),
 		SharpOnHover:   cmp.Or(s.SharpOnHover, below.SharpOnHover),

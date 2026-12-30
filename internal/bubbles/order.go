@@ -73,12 +73,38 @@ func (g gaps) plain(r image.Rectangle, at int, row bool) bool {
 	return max(black, white)*100 >= n*97
 }
 
-// order puts the bubbles of a page in the order to read them, for comics that are
-// read from left to right.
-func order(page image.Image, all []Box) []Box {
+// order puts the bubbles of a page in the order to read them.
+func order(page image.Image, all []Box, rightToLeft bool) []Box {
+	if rightToLeft {
+		// Such a page is like any other in a mirror.
+		all = order(mirror(page), mirrorBoxes(all), false)
+		return mirrorBoxes(all)
+	}
 	g := newGaps(page)
 	g.leaf = newBorders(page, all).order
 	return g.order(all)
+}
+
+func mirror(page image.Image) image.Image {
+	img := image.NewRGBA(image.Rectangle{Max: page.Bounds().Size()})
+	draw.Draw(img, img.Bounds(), page, page.Bounds().Min, draw.Src)
+	for y := range img.Rect.Dy() {
+		row := img.Pix[y*img.Stride:][:img.Rect.Dx()*4]
+		for i, j := 0, len(row)-4; i < j; i, j = i+4, j-4 {
+			p, q := [4]byte(row[i:]), [4]byte(row[j:])
+			copy(row[i:], q[:])
+			copy(row[j:], p[:])
+		}
+	}
+	return img
+}
+
+func mirrorBoxes(all []Box) []Box {
+	var out []Box
+	for _, b := range all {
+		out = append(out, Box{1 - b.X1, b.Y0, 1 - b.X0, b.Y1})
+	}
+	return out
 }
 
 func (g gaps) order(all []Box) []Box { return g.split(all, g.page.Bounds()) }

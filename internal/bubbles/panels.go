@@ -20,7 +20,6 @@ type borders struct {
 
 const (
 	borderWidth = 500 // of the picture that is searched
-	edgeLeast   = 26  // difference in color, of 255
 	// slant is how far a border may be from straight, as a part of its length.
 	slant = 0.08
 	// lineLeast is how long a line has to be. Shorter ones are easily something
@@ -32,7 +31,12 @@ const (
 	// border is how much of a line has to be an edge, for it to be the border
 	// of a panel. Most have more than 0.9, but not dark panels on dark paper.
 	// Lines in the pictures rarely get there.
-	border = 0.82
+	border = 0.86
+	// stepLeast is the same for a border next to one bubble only, which has to
+	// be at least stepWidth long, for bubbles that are stepApart.
+	stepLeast = 0.87
+	stepWidth = 110
+	stepApart = 0.15
 )
 
 func newBorders(page image.Image, all []Box) *borders {
@@ -54,9 +58,18 @@ func newBorders(page image.Image, all []Box) *borders {
 		for x := 1; x < size.X-1; x++ {
 			across := differ(img.PixOffset(x-1, y), img.PixOffset(x+1, y))
 			down := differ(img.PixOffset(x, y-1), img.PixOffset(x, y+1))
+			// A small difference is an edge if it is dark there. The borders of
+			// night scenes are hard to see.
+			light := 0
+			for _, o := range [4]int{img.PixOffset(x-1, y), img.PixOffset(x+1, y), img.PixOffset(x, y-1), img.PixOffset(x, y+1)} {
+				for c := range 3 {
+					light = max(light, int(img.Pix[o+c]))
+				}
+			}
+			least := min(max(light*3/10, 5), 40)
 			// Hair and the like has edges in all directions.
-			b.edge[0][y*size.X+x] = across > edgeLeast && across > down
-			b.edge[1][y*size.X+x] = down > edgeLeast && down > across
+			b.edge[0][y*size.X+x] = across > least && across > down
+			b.edge[1][y*size.X+x] = down > least && down > across
 		}
 	}
 	for _, box := range all {
@@ -101,6 +114,24 @@ func (b *borders) between(p, q Box, row bool) float64 {
 		}
 	}
 	return best
+}
+
+// step looks for horizontal borders that are not at the same height: one below
+// p, and one above q. It returns the weaker one.
+func (b *borders) step(p, q Box) float64 {
+	rp, rq := b.pixels(p), b.pixels(q)
+	first, last := rp.Max.Y-rp.Dy()*3/10, rq.Min.Y+rq.Dy()*3/10
+	weaker := 1.0
+	for _, r := range []image.Rectangle{rp, rq} {
+		l := line{edge: b.edge[1], hidden: b.hidden, along: 1, across: b.size.X, length: b.size.X, width: b.size.Y, from: r.Min.X, to: r.Max.X}
+		more := max(stepWidth-r.Dx(), 0)
+		best := 0.0
+		for _, before := range []int{0, more / 2, more} {
+			best = max(best, l.best(l.from-before, l.to+more-before, first, last))
+		}
+		weaker = min(weaker, best)
+	}
+	return weaker
 }
 
 // line looks for a line along an axis.
@@ -189,6 +220,11 @@ func (b *borders) before(p, q Box) (first bool, sure float64) {
 		column = b.between(p, q, false)
 	} else {
 		column = b.between(q, p, false)
+		if q.Y0-p.Y1 >= stepApart {
+			if s := b.step(p, q); s >= stepLeast {
+				row = max(row, s)
+			}
+		}
 	}
 	switch {
 	case left:
@@ -202,7 +238,7 @@ func (b *borders) before(p, q Box) (first bool, sure float64) {
 		return false, column
 	case row >= border:
 		return true, row
-	case column >= 0.7 && column-row >= 0.3:
+	case column >= 0.7 && column-row >= 0.25:
 		return false, guess
 	}
 	// They are in the same panel, as far as can be seen.

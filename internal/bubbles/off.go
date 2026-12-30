@@ -12,6 +12,6 @@ import (
 const Available = false
 
 // Find finds the bubbles on a page.
-func Find(context.Context, *image.RGBA) ([]Box, error) {
+func Find(context.Context, *image.RGBA, bool) ([]Box, error) {
 	return nil, errors.New("built without the bubble detector")
 }

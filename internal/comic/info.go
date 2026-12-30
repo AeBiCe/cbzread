@@ -19,6 +19,8 @@ type Info struct {
 	Genre     string
 	Year      string
 	Month     string
+	// RightToLeft is for manga that is read that way.
+	RightToLeft bool
 }
 
 func parseInfo(data []byte) (Info, error) {
@@ -34,22 +36,24 @@ func parseInfo(data []byte) (Info, error) {
 		Genre     string
 		Year      string
 		Month     string
+		Manga     string
 	}
 	// encoding/xml never fetches external entities or expands custom ones.
 	if err := xml.NewDecoder(bytes.NewReader(data)).Decode(&x); err != nil {
 		return Info{}, err
 	}
 	return Info{
-		Title:     Clean(x.Title),
-		Series:    Clean(x.Series),
-		Number:    Clean(x.Number),
-		Summary:   CleanParagraphs(x.Summary),
-		Publisher: Clean(x.Publisher),
-		Writer:    Clean(x.Writer),
-		Artist:    Clean(x.Penciller),
-		Genre:     Clean(x.Genre),
-		Year:      cleanDate(x.Year),
-		Month:     cleanDate(x.Month),
+		Title:       Clean(x.Title),
+		Series:      Clean(x.Series),
+		Number:      Clean(x.Number),
+		Summary:     CleanParagraphs(x.Summary),
+		Publisher:   Clean(x.Publisher),
+		Writer:      Clean(x.Writer),
+		Artist:      Clean(x.Penciller),
+		Genre:       Clean(x.Genre),
+		Year:        cleanDate(x.Year),
+		Month:       cleanDate(x.Month),
+		RightToLeft: strings.TrimSpace(x.Manga) == "YesAndRightToLeft",
 	}, nil
 }
 
