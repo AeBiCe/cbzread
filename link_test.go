@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"cbzread/internal/comic"
 	"cbzread/internal/config"
 	"cbzread/internal/sandbox"
 	"cbzread/internal/theme"
@@ -205,28 +207,31 @@ func TestLibraryChanges(t *testing.T) {
 			t.Errorf("added %s", path)
 		}
 	}
-	if got, err := s.addFolder("/more"); err != nil || !got.Changed {
+	more, newer := t.TempDir(), t.TempDir()
+	if got, err := s.addFolder(more); err != nil || got.Folder != more || got.Index != 2 {
 		t.Error(got, err)
 	}
-	if _, err := s.addFolder("/added"); err == nil {
+	if _, err := s.addFolder(more); err == nil {
 		t.Error("added one that is there already")
 	}
-	got := s.load().setup
-	if !slices.Equal(got.Folders, []string{"/fixed", "/added", "/more"}) || got.New != "/more" || got.Tab != "local" {
+	try(true, doForgetFolder, 2)
+	try(true, doKeepFolder, 2)
+	if got := s.load().setup; !slices.Equal(got.Folders, []string{"/fixed", "/added", more}) {
 		t.Errorf("after starting again: %+v", got)
-	}
-	if got := s.load().setup; got.New != "" {
-		t.Errorf("still new: %s", got.New)
 	}
 	// A window for another folder shows the new one as well, also one of the library.
 	s.args = []string{"/named"}
 	named := s.load()
-	for _, path := range []string{"/added", "/newer"} {
-		if _, err := named.addFolder(path); err != nil {
+	for _, path := range []string{more, newer} {
+		got, err := named.addFolder(path)
+		if err != nil {
 			t.Error(err)
 		}
+		if _, err := named.files(got.Index); err != nil {
+			t.Errorf("the reader cannot get at it: %v", err)
+		}
 	}
-	if got := s.load().setup; !slices.Equal(got.Roots, []string{"/named", "/added", "/newer"}) || len(got.Folders) != 4 {
+	if got := s.load().setup; !slices.Equal(got.Roots, []string{"/named", more, newer}) || len(got.Folders) != 4 {
 		t.Errorf("a named folder: %+v", got)
 	}
 	s.args = nil
@@ -366,6 +371,21 @@ func standIn() int {
 	l, s, err := newLink(os.NewFile(3, "parent"), func(theme.Palette) {})
 	if err != nil {
 		return 101
+	}
+	if dir, ok := strings.CutPrefix(s.Wrong, "files in "); ok {
+		if _, err := os.ReadDir(dir); err == nil {
+			return 104 // The sandbox should not let it.
+		}
+		o := &outside{l: l, index: map[string]int{}}
+		o.add(dir, 2)
+		comic.SetOutside(o)
+		found := 0
+		comic.Scan(context.Background(), []string{dir}, func(e comic.Entry) {
+			if e.Err == nil && e.Pages == 1 {
+				found++
+			}
+		}, func(error) {})
+		return 20 + found
 	}
 	mark := filepath.Join(filepath.Dir(s.Progress), "mark")
 	if _, err := os.Stat(mark); err == nil {

@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 
 	"gioui.org/app"
 	"gioui.org/io/system"
 	"gioui.org/op"
 
+	"cbzread/internal/comic"
 	"cbzread/internal/opds"
 	"cbzread/internal/progress"
 	"cbzread/internal/theme"
@@ -63,6 +65,18 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 			return a.Changed, err
 		}
 	}
+	others := &outside{l: l, index: map[string]int{}}
+	comic.SetOutside(others)
+	// add asks for a folder. It was not there when the sandbox was made.
+	add := func(do string) func() (ui.Added, error) {
+		return func() (ui.Added, error) {
+			a, err := l.ask(request{Do: do})
+			if a.Folder != "" && !slices.Contains(s.Roots, a.Folder) {
+				others.add(a.Folder, a.Index)
+			}
+			return ui.Added{Folder: a.Folder, Index: a.Index}, err
+		}
+	}
 	u := ui.New(s.Roots, store, ui.Host{
 		Invalidate: w.Invalidate,
 		SetTitle:   func(s string) { w.Option(app.Title(s)) },
@@ -74,7 +88,7 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 			}
 		},
 		Quit:   func() { w.Perform(system.ActionClose) },
-		Choose: change(doOpen), AddFolder: change(doAddFolder), ForgetFolder: change(doForgetFolder), KeepFolder: change(doKeepFolder),
+		Choose: add(doOpen), AddFolder: add(doAddFolder), ForgetFolder: change(doForgetFolder), KeepFolder: change(doKeepFolder),
 		AddServer: change(doAddServer), EditServer: change(doEditServer), ForgetServer: change(doForgetServer), KeepServer: change(doKeepServer),
 		KeepShown: change(doKeepShown), Restart: change(doRestart),
 		Schemes: func() ([]string, error) {
@@ -95,7 +109,7 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 	u.SetSources(sources(l, s.Servers), s.Restore, len(s.Roots) > 0)
 	u.SetLibrary(ui.Library{
 		Folders: s.Folders, Fixed: s.FixedFolders, Schemes: s.Schemes, ConfigPath: s.ConfigPath,
-		Wrong: s.Wrong, Keep: s.Keep, Beside: s.Beside, Tab: s.Tab, New: s.New, Named: !s.Restore,
+		Wrong: s.Wrong, Keep: s.Keep, Beside: s.Beside, Tab: s.Tab, Named: !s.Restore,
 	})
 	go func() {
 		for p := range schemes {

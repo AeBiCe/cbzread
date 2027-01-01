@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"cbzread/internal/progress"
 	"cbzread/internal/settings"
@@ -22,6 +24,7 @@ import (
 type asked struct {
 	all   []string
 	again bool // the answer: start again
+	added Added
 	err   error
 }
 
@@ -32,7 +35,11 @@ func (q *asked) host(h Host) Host {
 			return q.again, q.err
 		}
 	}
-	h.AddFolder, h.ForgetFolder, h.KeepFolder = f("add folder"), f("forget folder"), f("keep folder")
+	h.ForgetFolder, h.KeepFolder = f("forget folder"), f("keep folder")
+	h.AddFolder = func() (Added, error) {
+		q.all = append(q.all, "add folder")
+		return q.added, q.err
+	}
 	h.AddServer, h.EditServer, h.ForgetServer, h.KeepServer = f("add server"), f("edit server"), f("forget server"), f("keep server")
 	h.KeepShown, h.Restart = f("keep shown"), f("restart")
 	return h
@@ -47,19 +54,21 @@ func (q *asked) want(t *testing.T, all ...string) {
 }
 
 func TestEmptyLibrary(t *testing.T) {
-	q := &asked{again: true}
+	q := &asked{}
 	d := newDriverWith(t, q.host)
 	d.a.SetLibrary(Library{ConfigPath: "/home/me/.config/cbzread/config.json"})
 	d.settle()
 	d.shot("setup")
-	d.press(key.NameReturn)
-	if q.want(t, "add folder 0", "restart 0"); d.quit != 1 {
-		t.Error("it did not start again")
-	}
-	q.again = false // The user changed their mind.
+	d.press(key.NameReturn) // The user changes their mind.
+	q.want(t, "add folder")
 	d.tap(&d.a.lib.addServer)
-	if q.want(t, "add server 0"); d.quit != 1 {
+	if q.want(t, "add server 0"); d.quit != 0 {
 		t.Error("it started again for nothing")
+	}
+	q.again = true
+	d.tap(&d.a.lib.addServer)
+	if q.want(t, "add server 0", "restart 0"); d.quit != 1 {
+		t.Error("it did not start again")
 	}
 	q.err = errors.New("that is too much")
 	d.press(key.NameReturn)
@@ -117,7 +126,7 @@ func TestLibrarySettings(t *testing.T) {
 			t.Errorf("%s can be changed", r.title)
 		}
 	}
-	d.choose(filepath.Base(more), 0)
+	d.choose(filepath.Base(more), 1)
 	if q.want(t, "forget folder 1"); len(d.a.library) != 4 {
 		t.Errorf("%d series without the folder", len(d.a.library))
 	}
@@ -264,7 +273,7 @@ func TestShowAllToContinue(t *testing.T) {
 
 func TestNarrow(t *testing.T) {
 	_, d := pinned(t, settings.Settings{})
-	d.a.host.Choose = func(int) (bool, error) { return false, nil }
+	d.a.host.Choose = func() (Added, error) { return Added{}, nil }
 	for _, w := range []int{360, 480, 700, 1100} {
 		d.size = image.Pt(w, 700)
 		d.a.show(-1)
@@ -437,7 +446,8 @@ func TestSections(t *testing.T) {
 	roots := []string{dir("x/Comics", 7), dir("Empty", 0), dir("y/Comics", 3), dir("Manga", 9)}
 	q := &asked{}
 	d := newDriverWith(t, q.host, roots...)
-	d.a.SetLibrary(Library{Folders: roots, Fixed: 1, New: roots[3]})
+	d.a.SetLibrary(Library{Folders: roots, Fixed: 1})
+	d.a.newRoot = roots[3]
 	d.settle()
 	g := &d.a.covers
 	var titles []string
@@ -504,4 +514,73 @@ func TestSections(t *testing.T) {
 	d.a.clearSearch()
 	d.chord(key.ModCtrl, "Z")
 	q.want(t, "forget folder 3")
+}
+
+// TestFolderTools pins and removes folders with the buttons at their names.
+func TestFolderTools(t *testing.T) {
+	roots := []string{makeLibrary(t), t.TempDir()}
+	makeComic(t, filepath.Join(roots[1], "another.cbz"), "<Title>Another</Title>", 2, image.Pt(60, 90))
+	q := &asked{}
+	d := newDriverWith(t, q.host, roots...)
+	d.a.SetLibrary(Library{Folders: roots, Fixed: 1})
+	d.settle()
+	missing := func(b *button) bool { return !b.seen.Equal(d.now) }
+	over := func(root string) *folderTools {
+		t.Helper()
+		for y := float32(50); y < float32(d.size.Y); y += 10 {
+			d.queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(600, y)})
+			d.frame()
+			d.frame()
+			if tools := d.a.tools[root]; tools != nil && !missing(&tools.pin) {
+				return tools
+			}
+		}
+		t.Fatalf("no buttons for %s", root)
+		return nil
+	}
+	if !missing(&over(roots[0]).remove) {
+		t.Error("a folder from the config file can be removed")
+	}
+	tools := over(roots[1])
+	d.shot("folder-tools")
+	if missing(&tools.remove) {
+		t.Error("the folder cannot be removed")
+	}
+	d.tap(&tools.pin)
+	if len(d.a.folderPins) != 1 || d.a.source != -1 {
+		t.Fatalf("%d pins, at tab %d", len(d.a.folderPins), d.a.source)
+	}
+	if p := d.a.progress.View().Pins; len(p) != 1 || p[0].Folder != roots[1] || (settings.Settings{Pins: p}).Check() != nil {
+		t.Errorf("saved %+v", p)
+	}
+
+	// Its tab has only what is in the folder, and its own button to unpin.
+	d.press(key.NameTab)
+	d.shot("folder-tab")
+	if d.a.pinnedRoot() != roots[1] || len(d.a.shown) != 1 || len(d.a.covers.sections) != 0 {
+		t.Errorf("tab of %q with %d series, %d sections", d.a.pinnedRoot(), len(d.a.shown), len(d.a.covers.sections))
+	}
+	d.press("P")
+	if len(d.a.folderPins) != 0 || d.a.source != -1 || len(d.a.shown) != 5 {
+		t.Errorf("%d pins, at tab %d with %d series", len(d.a.folderPins), d.a.source, len(d.a.shown))
+	}
+	d.chord(key.ModCtrl, "Z")
+	if len(d.a.folderPins) != 1 {
+		t.Error("not pinned again")
+	}
+
+	// Removing it takes the tab along, and undoing brings back both.
+	d.a.show(pinTab(0))
+	d.settle()
+	d.a.show(-1)
+	d.settle()
+	d.tap(&over(roots[1]).remove)
+	if q.want(t, "forget folder 1"); len(d.a.folderPins) != 0 || len(d.a.library) != 4 {
+		t.Errorf("%d pins, %d series", len(d.a.folderPins), len(d.a.library))
+	}
+	over(roots[0]) // A single folder has its name and buttons as well.
+	d.chord(key.ModCtrl, "Z")
+	if q.want(t, "keep folder 1"); len(d.a.folderPins) != 1 || len(d.a.library) != 5 {
+		t.Errorf("%d pins, %d series after undoing", len(d.a.folderPins), len(d.a.library))
+	}
 }

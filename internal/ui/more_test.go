@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,14 +250,18 @@ func TestOldProgressMoves(t *testing.T) {
 
 func TestChoose(t *testing.T) {
 	d := newDriver(t, makeLibrary(t))
-	asked, again := 0, false
-	d.a.host.Choose = func(int) (bool, error) {
-		if asked++; asked == 2 {
-			return false, errors.New("there is no picker")
+	more := t.TempDir()
+	makeComic(t, filepath.Join(more, "another.cbz"), "<Title>Another</Title>", 2, image.Pt(60, 90))
+	asked := 0
+	d.a.host.Choose = func() (Added, error) {
+		switch asked++; asked {
+		case 1:
+			return Added{}, nil
+		case 2:
+			return Added{}, errors.New("there is no picker")
 		}
-		return again, nil
+		return Added{Folder: more, Index: 0}, nil
 	}
-	d.a.host.Restart = func(int) (bool, error) { return false, nil }
 	d.settle()
 	d.shot("open")
 	d.press("O")
@@ -264,12 +269,19 @@ func TestChoose(t *testing.T) {
 	if asked != 2 {
 		t.Errorf("asked %d times", asked)
 	}
-	if d.a.notice.text != "There is no picker" || d.quit != 0 {
-		t.Errorf("notice %q, quit %d times", d.a.notice.text, d.quit)
+	if d.a.notice.text != "There is no picker" {
+		t.Errorf("notice %q", d.a.notice.text)
 	}
-	// After adding a folder, it starts again.
-	again = true
-	if d.press("O"); d.quit != 1 {
-		t.Error("it did not start again")
+	// A folder is there at once, in the same window.
+	n := len(d.a.library)
+	d.press("O")
+	d.settle()
+	if len(d.a.library) != n+1 || d.quit != 0 || !strings.HasPrefix(d.a.notice.text, "Added ") {
+		t.Errorf("%d series, quit %d times, notice %q", len(d.a.library), d.quit, d.a.notice.text)
 	}
+	if s := d.a.library[d.a.shown[d.a.covers.selected]]; s.Name != "Another" {
+		t.Errorf("at %s", s.Name)
+	}
+	d.press(key.NameReturn)
+	d.want("open it", viewComic, 0)
 }

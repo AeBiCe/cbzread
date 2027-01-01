@@ -131,7 +131,7 @@ var Groups = []Group{
 		{Continue, "Continue reading", browsing, "c"},
 		{Open, "Open a comic, or add a folder", covers, "o"},
 		{Refresh, "Look for changes", browsing, "r"},
-		{Pin, "Pin a server's page as a tab", browsing, "p"},
+		{Pin, "Pin a folder, or a page of a server, as a tab", browsing, "p"},
 		{CoversLarger, "Larger covers", covers, "+,=,Ctrl++,Ctrl+="},
 		{CoversLess, "Smaller covers", covers, "-,Ctrl+-"},
 		{CoversNormal, "Normal covers", covers, "Ctrl+0"},

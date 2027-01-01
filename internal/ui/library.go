@@ -62,8 +62,9 @@ func (a *App) setUnreadOnly(on bool) {
 func (a *App) arrange() []int {
 	shown, when := a.shown[:0], map[int]time.Time{}
 	query, by := a.search.Text(), a.sortBy()
+	pinned := a.pinnedRoot()
 	for i, s := range a.library {
-		if !s.Matches(query) {
+		if (pinned != "" && s.Root != pinned) || !s.Matches(query) {
 			continue
 		}
 		if a.unreadOnly() && query == "" {
@@ -87,7 +88,10 @@ func (a *App) arrange() []int {
 		slices.SortStableFunc(shown, func(x, y int) int { return when[y].Compare(when[x]) })
 	}
 	a.covers.sections = nil
-	if len(a.roots) < 2 {
+	if pinned != "" || len(a.roots) == 0 {
+		return shown
+	}
+	if _, own := a.ownFolder(a.roots[0]); len(a.roots) == 1 && !own {
 		return shown
 	}
 	// Each folder has its own section, in the order of the settings.
@@ -105,7 +109,7 @@ func (a *App) arrange() []int {
 			}
 			title += " – no comics in this folder"
 		}
-		a.covers.sections = append(a.covers.sections, section{title, n})
+		a.covers.sections = append(a.covers.sections, section{title, n, root})
 	}
 	return shown
 }
@@ -129,24 +133,6 @@ func (a *App) rootName(root string) string {
 		}
 	}
 	return name
-}
-
-// showNew goes to the folder that was just added, once its comics are known.
-func (a *App) showNew() {
-	root := a.lib.New
-	if root == "" {
-		return
-	}
-	a.lib.New = ""
-	if i := slices.IndexFunc(a.shown, func(i int) bool { return a.library[i].Root == root }); i >= 0 {
-		a.covers.sel(i)
-	}
-	text := "Added " + filepath.Base(root) + " to the library"
-	if i := slices.Index(a.lib.Folders, root); i >= a.lib.Fixed && !a.lib.Named {
-		a.offer(text, "Undo", func() { a.forgetFolder(i) })
-	} else {
-		a.notify(text)
-	}
 }
 
 // searchKeys handles the keys for the search bar. It must run before the bar
@@ -182,6 +168,27 @@ func (a *App) clearSearch() {
 	a.filter()
 }
 
+// pinKeys pins the folder of the selected series, or unpins the one whose tab this is.
+func (a *App) pinKeys(gtx layout.Context, typing bool) {
+	root := a.pinnedRoot()
+	for !typing {
+		if _, ok := a.in.next(gtx, keys.Pin); !ok {
+			break
+		}
+		a.pin.clicked = true
+		if g := &a.covers; root == "" && byKeys && !a.upper && g.selected < len(a.shown) {
+			root = a.library[a.shown[g.selected]].Root
+		}
+	}
+	if !a.pin.clicked {
+		return
+	}
+	a.pin.clicked = false
+	if _, ok := a.ownFolder(root); ok {
+		a.togglePinFolder(root)
+	}
+}
+
 func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 	typing, open := a.searchKeys(gtx)
 	for {
@@ -200,14 +207,26 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 		}
 		a.refreshing.clicked = true
 	}
+	a.pinKeys(gtx, typing)
 	if a.refreshing.clicked {
 		a.refreshing.clicked, scanning = false, true
 		a.rescan()
 	}
 
-	status := fmt.Sprintf("%d series · %s", len(a.library), count(a.comics, "comic"))
-	if len(a.shown) != len(a.library) {
-		status = fmt.Sprintf("%d of %d series", len(a.shown), len(a.library))
+	root := a.pinnedRoot()
+	all, comics := len(a.library), a.comics
+	if root != "" {
+		a.pin.label = "Unpin"
+		all, comics = 0, 0
+		for _, s := range a.library {
+			if s.Root == root {
+				all, comics = all+1, comics+len(s.Issues)
+			}
+		}
+	}
+	status := fmt.Sprintf("%d series · %s", all, count(comics, "comic"))
+	if len(a.shown) != all {
+		status = fmt.Sprintf("%d of %d series", len(a.shown), all)
 	}
 	if scanning {
 		status = "Searching… " + status
@@ -215,7 +234,7 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.libraryHeader(gtx, a.tabs, status, true, typing, false)
+			return a.libraryHeader(gtx, a.tabs, status, true, typing, root != "")
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			size := layout.Dimensions{Size: gtx.Constraints.Max}
@@ -227,6 +246,9 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 			case len(a.shown) == 0:
 				if a.search.Text() != "" {
 					return a.centered(gtx, "Nothing matches your search.")
+				}
+				if all == 0 {
+					return a.centered(gtx, "There are no comics in this folder.")
 				}
 				dims := a.failure(gtx, "You have read everything", "Only unread series are shown.", &a.showAll)
 				if a.showAll.clicked {
@@ -257,6 +279,7 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 			}
 			lower := !typing && !a.upper
 			a.covers.noFocus = a.upper
+			a.covers.tools = a.layoutFolderTools
 			a.zoomCovers(gtx, &a.covers, typing)
 			clicked := a.covers.layout(gtx, a.th, len(a.shown), a.inputIf(lower), func(gtx layout.Context, i int) {
 				s := a.library[a.shown[i]]
@@ -358,6 +381,9 @@ func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status strin
 // on the place, so it says that.
 func (a *App) searchField(gtx layout.Context, typing bool) layout.Dimensions {
 	hint := "Filter your library"
+	if root := a.pinnedRoot(); root != "" {
+		hint = "Filter " + a.tab(a.source).label
+	}
 	if a.source >= 0 {
 		hint = "Search " + a.servers[a.source].Name + ", then Enter"
 	}
@@ -437,7 +463,7 @@ func (a *App) libraryStatus(gtx layout.Context, status string, typing, pin bool)
 }
 
 // pickFile asks for a comic to open in a new window, or a folder for the library.
-func (a *App) pickFile() { a.change(a.host.Choose, 0, nil) }
+func (a *App) pickFile() { a.addFolder(a.host.Choose) }
 
 func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, typing bool) layout.Dimensions {
 	macro := op.Record(gtx.Ops)

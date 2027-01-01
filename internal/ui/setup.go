@@ -29,7 +29,6 @@ type Library struct {
 	Keep              bool     // the folder on screen can be added to the library
 	Beside            []string // the other comics in the folder of the one on screen
 	Tab               string   // the tab to show, if not the one last used
-	New               string   // the folder that was just added to it
 	Named             bool     // the user named what is on screen, so it is not the library
 }
 
@@ -108,12 +107,12 @@ func (a *App) layoutEmpty(gtx layout.Context, typing bool) layout.Dimensions {
 			break
 		}
 		a.lib.addFolder.clicked = true
-		a.change(a.host.AddFolder, 0, nil)
+		a.addFolder(a.host.AddFolder)
 	}
 	dims := a.failure(gtx, what, detail+"\n\nIf you prefer a file, both can also be listed in "+a.lib.ConfigPath, &a.lib.addFolder, &a.lib.addServer)
 	switch {
 	case a.lib.addFolder.clicked:
-		a.change(a.host.AddFolder, 0, nil)
+		a.addFolder(a.host.AddFolder)
 	case a.lib.addServer.clicked:
 		a.change(a.host.AddServer, 0, nil)
 	}
@@ -189,6 +188,10 @@ func (a *App) useFolders() {
 			a.roots = append(a.roots, f)
 		}
 	}
+	a.syncPins()
+	a.mu.Lock()
+	a.lookAgain = a.scanning // That one is for other folders.
+	a.mu.Unlock()
 	a.rescan()
 }
 
@@ -227,7 +230,9 @@ func (a *App) forgetServer(c *connection) {
 					open = a.servers[a.source]
 				}
 				a.servers = before
-				a.source = slices.Index(before, open)
+				if open != nil {
+					a.source = slices.Index(before, open)
+				}
 			})
 		})
 	})
@@ -247,6 +252,18 @@ func (a *App) libraryRows() []settingsRow {
 		} else {
 			row.chips = []chip{{label: "Remove", do: func() { a.forgetFolder(i) }}}
 		}
+		if _, ok := a.ownFolder(f); ok {
+			pin := chip{label: "Pin as a tab", do: func() { a.togglePinFolder(f) }}
+			if at, ok := a.findTab(folderPinID(f)); ok {
+				if t := a.folderPins[pinTab(at)]; a.panel.renamed == folderPinID(f) {
+					row.field = "A new name, then Enter"
+				} else if !slices.Contains(s.config.Pins, t.Pin) {
+					row.chips = append(row.chips, a.renameChip(folderPinID(f), t.Title))
+				}
+				pin.label = "Unpin"
+			}
+			row.chips = append([]chip{pin}, row.chips...)
+		}
 		rows = append(rows, row)
 	}
 	for _, t := range a.servers {
@@ -265,8 +282,8 @@ func (a *App) libraryRows() []settingsRow {
 		rows = append(rows, row)
 	}
 	if a.host.AddFolder != nil {
-		rows = append([]settingsRow{{title: "Add to the library", note: "cbzread starts again to show it", chips: []chip{
-			{label: "Folder…", do: func() { a.change(a.host.AddFolder, 0, nil) }},
+		rows = append([]settingsRow{{title: "Add to the library", note: "cbzread starts again to show a server", chips: []chip{
+			{label: "Folder…", do: func() { a.addFolder(a.host.AddFolder) }},
 			{label: "Server…", do: func() { a.change(a.host.AddServer, 0, nil) }},
 		}}}, rows...)
 	}
@@ -277,14 +294,14 @@ func (a *App) libraryRows() []settingsRow {
 	rows = append(rows,
 		settingsRow{title: "Order of the series", note: setNote(s.config.Sort != "", "For your folders"), chips: sorts},
 		settingsRow{title: "Only unread series", note: setNote(s.config.UnreadOnly != nil, ""), chips: onOff(a.unreadOnly(), a.setUnreadOnly)})
-	if len(a.servers) == 0 {
+	if len(a.allTabs()) == 1 {
 		return rows
 	}
 	at, set := a.findTab(s.StartTab)
 	set = set && s.StartTab != ""
 	starts := []chip{{label: "The tab last used", active: !set, do: func() { a.setStart("") }}}
 	var tabs []chip
-	for i := -1; i < len(a.servers); i++ {
+	for _, i := range a.allTabs() {
 		label, id, hidden := a.tab(i).label, a.tabID(i), a.isHidden(i)
 		starts = append(starts, chip{label: label, active: set && at == i, do: func() { a.setStart(id) }})
 		tabs = append(tabs, chip{label: label, active: !hidden, do: func() { a.hideTab(i, !hidden) }})
@@ -303,11 +320,7 @@ func (a *App) libraryRows() []settingsRow {
 		case a.panel.renamed == t.id():
 			row.field = "A new name, then Enter"
 		default:
-			row.chips = []chip{{label: "Rename", do: func() {
-				a.panel.renamed = t.id()
-				a.panel.field.SetText(t.pin.Title)
-				a.panel.field.SetCaret(a.panel.field.Len(), 0)
-			}}, {label: "Unpin", do: func() { a.unpin(t) }}}
+			row.chips = []chip{a.renameChip(t.id(), t.pin.Title), {label: "Unpin", do: func() { a.unpin(t) }}}
 		}
 		rows = append(rows, row)
 	}
@@ -316,8 +329,23 @@ func (a *App) libraryRows() []settingsRow {
 
 func (a *App) setStart(tab string) { a.choose(func(s *settings.Settings) { s.StartTab = tab }) }
 
+// renameChip lets the user type another name for a tab.
+func (a *App) renameChip(id, title string) chip {
+	return chip{label: "Rename", do: func() {
+		a.panel.renamed = id
+		a.panel.field.SetText(title)
+		a.panel.field.SetCaret(a.panel.field.Len(), 0)
+	}}
+}
+
 // renamePin changes what the tab of a pin is called.
 func (a *App) renamePin(id, title string) {
+	for _, t := range a.folderPins {
+		if folderPinID(t.Folder) == id {
+			a.pinFolder(settings.Pin{Folder: t.Folder, Title: title})
+			return
+		}
+	}
 	for _, t := range a.servers {
 		if t.pinned() && t.id() == id {
 			old := t.pin

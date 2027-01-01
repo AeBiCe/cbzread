@@ -122,6 +122,7 @@ func (a *App) SetSources(sources []Source, restore, folders bool) {
 	for _, p := range slices.Concat(a.prefs.config.Pins, v.Pins) {
 		a.addPin(p)
 	}
+	a.syncPins()
 	if t := a.prefs.StartTab; t != "" {
 		if _, ok := a.findTab(t); ok {
 			v.Tab = t
@@ -134,37 +135,41 @@ func (a *App) SetSources(sources []Source, restore, folders bool) {
 			a.addProblem(problem{text: fmt.Sprintf("There is no tab %q, which is one of the hidden_tabs in config.json", t)})
 		}
 	}
-	if !restore || len(a.servers) == 0 {
+	tabs := a.allTabs()
+	if !folders {
+		tabs = tabs[1:]
+	}
+	if !restore || len(tabs) == 0 {
 		return
 	}
-	first := -1
-	if !folders {
-		first = 0
-	}
 	at, _ := a.findTab(v.Tab)
-	at = max(at, first)
-	for i := first; a.isHidden(at) && i < len(a.servers); i++ {
-		if !a.isHidden(i) {
-			at = i
-		}
+	if !slices.Contains(tabs, at) {
+		at = tabs[0]
 	}
-	if at >= 0 {
+	if i := slices.IndexFunc(tabs, func(i int) bool { return !a.isHidden(i) }); i >= 0 && a.isHidden(at) {
+		at = tabs[i]
+	}
+	if at != -1 {
 		a.show(at)
 	}
 }
 
 // tab returns the button of a tab. Tabs go by their index in servers, or -1 for
-// the local library.
+// the local library, or those of pinTab.
 func (a *App) tab(i int) *button {
-	if i < 0 {
+	if i == -1 {
 		return &a.local
+	} else if i < 0 {
+		return &a.folderPins[pinTab(i)].tab
 	}
 	return &a.servers[i].tab
 }
 
 func (a *App) tabID(i int) string {
-	if i < 0 {
+	if i == -1 {
 		return localTab
+	} else if i < 0 {
+		return folderPinID(a.folderPins[pinTab(i)].Folder)
 	}
 	return a.servers[i].id()
 }
@@ -172,7 +177,7 @@ func (a *App) tabID(i int) string {
 // findTab finds a tab by its ID or else by its name.
 func (a *App) findTab(name string) (int, bool) {
 	for _, of := range []func(int) string{a.tabID, func(i int) string { return a.tab(i).label }} {
-		for i := -1; i < len(a.servers); i++ {
+		for _, i := range a.allTabs() {
 			if of(i) == name {
 				return i, true
 			}
@@ -190,7 +195,7 @@ func (a *App) isHidden(i int) bool {
 // shownTabs returns those that are not hidden. The one in use is always there.
 func (a *App) shownTabs() []int {
 	var tabs []int
-	for i := -1; i < len(a.servers); i++ {
+	for _, i := range a.allTabs() {
 		if i == a.source || !a.isHidden(i) {
 			tabs = append(tabs, i)
 		}
@@ -222,6 +227,9 @@ func (a *App) hideTab(i int, hide bool) {
 // addPin adds a tab. Pins of servers that are not in the config file are kept,
 // but not shown.
 func (a *App) addPin(p settings.Pin) {
+	if p.Folder != "" {
+		return // See syncPins.
+	}
 	if slices.ContainsFunc(a.servers, func(s *server) bool { return s.pin.Server == p.Server && s.pin.Page == p.Page }) {
 		return
 	}
@@ -265,7 +273,9 @@ func (a *App) unpin(t *server) {
 	a.changeView(func(v *progress.View) { v.Pins = slices.DeleteFunc(slices.Clone(v.Pins), is) })
 	a.servers = slices.DeleteFunc(a.servers, func(o *server) bool { return o == t })
 	// The tab in use may have moved, or be the one that is gone.
-	a.source = slices.Index(a.servers, open)
+	if open != nil {
+		a.source = slices.Index(a.servers, open)
+	}
 	if open == t {
 		a.show(slices.IndexFunc(a.servers, func(o *server) bool { return o.connection == t.connection }))
 	}
@@ -289,8 +299,11 @@ func (a *App) isPinned(s *server, f *folder) bool {
 	})
 }
 
-// show switches to a server, or to the local library for -1.
+// show switches to a tab.
 func (a *App) show(source int) {
+	if source != a.source {
+		a.covers.list.Position = layout.Position{}
+	}
 	a.source, a.upper, a.resumeAll = source, false, false
 	a.view = viewLibrary
 	if source >= 0 {
@@ -985,7 +998,7 @@ func (a *App) lookAhead(gtx layout.Context, s *server, f *folder) {
 
 // sourceKeys switches between the local library and the servers.
 func (a *App) sourceKeys(gtx layout.Context) {
-	if len(a.servers) == 0 || !a.atTop() || gtx.Focused(&a.search) {
+	if len(a.allTabs()) == 1 || !a.atTop() || gtx.Focused(&a.search) {
 		return
 	}
 	for {
@@ -1005,7 +1018,7 @@ func (a *App) sourceKeys(gtx layout.Context) {
 
 // tabs shows where to read from, or just a title if there is only one place.
 func (a *App) tabs(gtx layout.Context) layout.Dimensions {
-	if len(a.servers) == 0 {
+	if len(a.allTabs()) == 1 {
 		return a.title(gtx, "Library")
 	}
 	tabs := a.shownTabs()

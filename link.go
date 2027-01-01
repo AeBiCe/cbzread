@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"sync"
+	"syscall"
 
 	"cbzread/internal/settings"
 	"cbzread/internal/theme"
@@ -31,7 +33,6 @@ type setup struct {
 	Folders      []string
 	FixedFolders int
 	Tab          string   // the tab to show, if it is not the one last used
-	New          string   // the folder that was just added
 	Keep         bool     // whether the user can add what is shown to the library
 	Beside       []string // the other comics in the folder of the one in Roots
 
@@ -64,6 +65,8 @@ const (
 	doSchemes      = "schemes"    // the names of those that tinty has
 	doScheme       = "scheme"     // the colors of one
 	doSchemeFile   = "scheme file"
+	doFiles        = "files" // the comics in a folder that was added since the reader started
+	doFile         = "file"  // one of them, opened
 )
 
 // request is what the reader can ask of the parent. The parent must not trust
@@ -75,6 +78,7 @@ type request struct {
 	Do    string
 	Index int    // of a folder or server in the setup
 	Name  string // of a scheme
+	File  []byte `json:",omitempty"` // the path of a comic in the folder
 }
 
 // reply answers the request with the same ID. With ID 0, it is instead the news
@@ -86,6 +90,13 @@ type reply struct {
 	Changed bool           `json:",omitempty"` // the reader has to start again for it
 	Names   []string       `json:",omitempty"`
 	Scheme  *theme.Palette `json:",omitempty"`
+	// Folder was added to the library, where it has this index.
+	Folder string   `json:",omitempty"`
+	Index  int      `json:",omitempty"`
+	Files  []listed `json:",omitempty"`
+
+	HasFile bool `json:",omitempty"`
+	file    *os.File
 }
 
 // picked is what the picker sends. The path is empty if the user changed their
@@ -106,7 +117,17 @@ var errNoParent = errors.New("cbzread's main process is gone")
 // newLink reads the setup. After that, tinty is called for every new scheme.
 func newLink(rw io.ReadWriter, tinty func(theme.Palette)) (*link, setup, error) {
 	l := &link{enc: json.NewEncoder(rw), waiting: map[int]chan reply{}}
-	dec := json.NewDecoder(rw)
+	var with *fileReader // nil if no files can come
+	from := io.Reader(rw)
+	if c, ok := rw.(syscall.Conn); ok {
+		conn, err := c.SyscallConn()
+		if err != nil {
+			return nil, setup{}, err
+		}
+		with = &fileReader{conn: conn}
+		from = with
+	}
+	dec := json.NewDecoder(from)
 	var s setup
 	if err := dec.Decode(&s); err != nil {
 		return nil, s, err
@@ -129,11 +150,16 @@ func newLink(rw io.ReadWriter, tinty func(theme.Palette)) (*link, setup, error) 
 				l.mu.Unlock()
 				return
 			}
+			if r.HasFile {
+				r.file = with.next()
+			}
 			c := l.waiting[r.ID]
 			delete(l.waiting, r.ID)
 			l.mu.Unlock()
 			if c != nil {
 				c <- r
+			} else if r.file != nil {
+				r.file.Close()
 			}
 		}
 	}()
@@ -143,6 +169,9 @@ func newLink(rw io.ReadWriter, tinty func(theme.Palette)) (*link, setup, error) 
 // ask sends a request and waits for the reply, which may take as long as the
 // user does.
 func (l *link) ask(r request) (reply, error) {
+	if len(r.File) > longRequest/2 {
+		return reply{}, errors.New("the path is too long")
+	}
 	c := make(chan reply, 1)
 	l.mu.Lock()
 	if l.closed {
@@ -192,7 +221,15 @@ func serve(rw io.ReadWriter, s setup, do func(request) (reply, error), tinty <-c
 	send := func(r reply) {
 		mu.Lock()
 		defer mu.Unlock()
-		enc.Encode(r)
+		if r.file == nil {
+			enc.Encode(r)
+			return
+		}
+		defer r.file.Close()
+		r.HasFile = true
+		if data, err := json.Marshal(r); err == nil {
+			sendFile(rw, append(data, '\n'), r.file)
+		}
 	}
 	done := make(chan struct{})
 	defer close(done)

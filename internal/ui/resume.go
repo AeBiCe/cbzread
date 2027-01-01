@@ -26,7 +26,11 @@ type unfinished struct {
 // the issue last read or, if that is finished, the next one that is not.
 func (a *App) toResume() []unfinished {
 	var all []unfinished
+	root := a.pinnedRoot()
 	for i, s := range a.library {
+		if root != "" && s.Root != root {
+			continue
+		}
 		last, at := -1, time.Time{}
 		for j, e := range s.Issues {
 			if r, ok := a.progress.Get(e.ID); ok && e.ID != "" && !r.Read.Before(at) {

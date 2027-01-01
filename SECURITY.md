@@ -27,9 +27,15 @@ comes from a `url_command` or there is a proxy, the port is not known in advance
 and any is allowed.
 
 A second, small process outside the sandbox starts the first one, and gives it the
-addresses of your servers and the theme. It never touches a comic. When you open a
+addresses of your servers and the theme. It never reads a comic. When you open a
 single comic, it also looks up the names of those next to it, and lets the reader read
 those.
+
+The sandbox cannot be changed while the reader runs. So for a folder that you add in the
+meantime, the second process lists the CBZ files in it and opens them for the reader, one
+at a time and only for reading. It does so for no other folder, file type or link that
+leads out of the folder. The next time cbzread starts, the folder is part of the sandbox
+like the others. This was added after the review below.
 
 The second process is also the only one that can add folders and servers, which it
 keeps in `~/.config/cbzread/added.json`, readable only by you. The reader can ask

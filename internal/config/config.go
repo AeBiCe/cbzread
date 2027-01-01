@@ -86,6 +86,14 @@ func load(name string) (c Config, wrong []string, err error) {
 			return c, nil, fmt.Errorf("folder %w", err)
 		}
 	}
+	for i, p := range c.Pins {
+		if p.Folder == "" {
+			continue
+		}
+		if c.Pins[i].Folder, err = full(p.Folder); err != nil {
+			return c, nil, fmt.Errorf("pinned folder %w", err)
+		}
+	}
 	switch t := c.Theme; {
 	case t == "" || slices.Contains([]string{"default", "light", "tinty"}, t) || theme.IsScheme(t):
 	default:

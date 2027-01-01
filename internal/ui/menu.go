@@ -205,6 +205,9 @@ func (a *App) mainMenu() []menuItem {
 	case viewLibrary:
 		add(missing(&a.refreshing), "Look for changes", keys.Refresh, func() { a.refreshing.clicked = true })
 		add(a.host.Choose != nil && missing(&a.open), "Open…", keys.Open, a.pickFile)
+		if root := a.pinnedRoot(); root != "" {
+			add(missing(&a.pin), "Unpin", keys.Pin, func() { a.togglePinFolder(root) })
+		}
 		add(a.lib.Keep, "Add this folder to the library", "", a.keepShown)
 		if len(a.library) > 1 {
 			all = append(all, menuItem{label: "Order of the series"})

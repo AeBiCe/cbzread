@@ -37,8 +37,6 @@ type parent struct {
 	mu   sync.Mutex // guards the following
 	from string     // where the picker starts
 	tab  string     // to show after starting again
-	// fresh is a folder that was just added, to show after starting again.
-	fresh string
 }
 
 // session is one run of the reader, with the settings that it has. Those do not
@@ -48,6 +46,12 @@ type session struct {
 	settings config.Config // with what the user added in the program
 	setup    setup
 	again    atomic.Bool // start another reader when this one ends
+
+	// The parent's mu guards these as well. folders are those of the library, also
+	// the ones that were removed or added since the reader started. It cannot open the
+	// latter itself; granted has them by their index.
+	folders []string
+	granted map[int]*os.Root
 }
 
 // runParent starts the reader, and again if that asks for it. It returns the exit
@@ -100,8 +104,8 @@ func (p *parent) setFrom(path string) {
 func (p *parent) load() *session {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := setup{Restore: len(p.args) == 0, ConfigPath: p.config, Tab: p.tab, New: p.fresh}
-	p.tab, p.fresh = "", ""
+	s := setup{Restore: len(p.args) == 0, ConfigPath: p.config, Tab: p.tab}
+	p.tab = ""
 	cfg, wrong, err := config.Load(p.config)
 	if err != nil {
 		log.Printf("%s: %v", p.config, err)
@@ -156,7 +160,7 @@ func (p *parent) load() *session {
 			p.from = cfg.Folders[0]
 		}
 	}
-	return &session{parent: p, settings: cfg, setup: s}
+	return &session{parent: p, settings: cfg, setup: s, folders: slices.Clone(cfg.Folders), granted: map[int]*os.Root{}}
 }
 
 // mostBeside is the most comics in a folder for which the reader gets to know the
@@ -198,6 +202,11 @@ func (p *session) run() int {
 	// A window of the picker that is still open can no longer change anything.
 	conn.Close()
 	<-served
+	p.mu.Lock()
+	for _, root := range p.granted {
+		root.Close()
+	}
+	p.mu.Unlock()
 	if err != nil {
 		if e := (*exec.ExitError)(nil); errors.As(err, &e) && e.ExitCode() > 0 {
 			return e.ExitCode()
@@ -242,10 +251,13 @@ func (p *session) do(r request) (reply, error) {
 		}
 		return reply{}, p.keepFolder(p.setup.Roots[0])
 	case doForgetFolder, doKeepFolder:
-		if r.Index < p.setup.FixedFolders || r.Index >= len(p.settings.Folders) {
+		p.mu.Lock()
+		folders := p.folders
+		p.mu.Unlock()
+		if r.Index < p.setup.FixedFolders || r.Index >= len(folders) {
 			return reply{}, errors.New("there is no such folder")
 		}
-		folder := p.settings.Folders[r.Index]
+		folder := folders[r.Index]
 		return reply{}, p.change(func(a *config.Added) error {
 			if r.Do == doKeepFolder {
 				a.AddFolder(folder)
@@ -270,6 +282,12 @@ func (p *session) do(r request) (reply, error) {
 			a.Servers = slices.DeleteFunc(a.Servers, func(o config.Server) bool { return o.Name == srv.Name })
 			return nil
 		})
+	case doFiles:
+		all, err := p.files(r.Index)
+		return reply{Files: all}, err
+	case doFile:
+		f, err := p.file(r.Index, string(r.File))
+		return reply{file: f}, err
 	case doAddServer:
 		changed, err := p.askServer(nil)
 		return reply{Changed: changed}, err
@@ -289,24 +307,41 @@ func (p *session) do(r request) (reply, error) {
 	return reply{}, errors.New("unknown request")
 }
 
-// addFolder adds a folder that the user picked to the library, and shows it there
-// when the reader starts again.
+// addFolder adds a folder that the user picked to the library. The reader can show
+// it at once; see files.
 func (p *session) addFolder(path string) (reply, error) {
-	// A window for something that the user named shows that, and not the library.
-	missing := !p.setup.Restore && !slices.Contains(p.setup.Roots, path)
-	err := p.keepFolder(path)
-	if errors.As(err, new(alreadyKept)) && missing {
-		err = nil // It is in the library, but that is not what this window shows.
-	}
+	root, err := os.OpenRoot(path)
 	if err != nil {
 		return reply{}, err
 	}
 	p.mu.Lock()
+	// A window for something that the user named shows that, and not the library.
+	missing := !p.setup.Restore && !slices.Contains(p.args, path)
+	p.mu.Unlock()
+	err = p.keepFolder(path)
+	if errors.As(err, new(alreadyKept)) && missing {
+		err = nil // It is in the library, but that is not what this window shows.
+	}
+	if err != nil {
+		root.Close()
+		return reply{}, err
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.tab, p.fresh = "local", path; missing {
+	if missing {
 		p.args = append(slices.Clone(p.args), path)
 	}
-	return reply{Changed: true}, nil
+	i := slices.Index(p.folders, path)
+	if i < 0 {
+		i = len(p.folders)
+		p.folders = append(p.folders, path)
+	}
+	if p.granted[i] != nil || slices.Contains(p.setup.Roots, path) {
+		root.Close() // The reader has it already.
+	} else {
+		p.granted[i] = root
+	}
+	return reply{Folder: path, Index: i}, nil
 }
 
 // alreadyKept is a folder that cannot be added because it is there already.

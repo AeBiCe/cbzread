@@ -42,12 +42,13 @@ type Settings struct {
 	StartTab string `json:"start_tab,omitempty"`
 }
 
-// Pin is a page of a server that has its own tab.
+// Pin is a page of a server, or a folder of the library, that has its own tab.
 type Pin struct {
-	Server string `json:"server"` // its name in the config file
+	Folder string `json:"folder,omitempty"` // without the others, apart from the title
+	Server string `json:"server,omitempty"` // its name in the config file
 	Title  string `json:"title"`
 	// Page is where it is on the server. It must not contain a key.
-	Page string `json:"page"`
+	Page string `json:"page,omitempty"`
 }
 
 const MinTextSize, MaxTextSize = 80, 200
@@ -84,8 +85,8 @@ func (s Settings) Check() error {
 		return fmt.Errorf(`"text_size" must be from %d to %d`, MinTextSize, MaxTextSize)
 	}
 	for _, p := range s.Pins {
-		if p.Server == "" || p.Title == "" || p.Page == "" {
-			return errors.New(`each of the "pins" needs a "server", "title" and "page"`)
+		if p.Title == "" || (p.Server == "") != (p.Page == "") || (p.Server == "") == (p.Folder == "") {
+			return errors.New(`each of the "pins" needs a "title", and a "folder" or a "server" and "page"`)
 		}
 	}
 	return nil

@@ -41,7 +41,7 @@ the program last until you quit.
 | `start_tab` | `local`, or the name of a server or pinned tab; otherwise the one last used |
 | `hidden_tabs` | Tabs to leave out at the top: `local`, or names of servers or pinned tabs |
 | `keys` | Keys by action, see [Keys](keys.md) |
-| `pins` | Pages of a server with their own tab; copy them from `~/.local/state/cbzread/view.json` after pinning them with `p` |
+| `pins` | Folders and pages of a server with their own tab. A folder is `{"folder": "~/Comics", "title": "Comics"}`, and has to be one of the library's. Copy the others from `~/.local/state/cbzread/view.json` after pinning them with `p` |
 
 `reading_mode` and `fit` are for all series in which you have not chosen something else
 while reading. The menu of the ☰ button can use the choice for one series for all.
@@ -51,12 +51,14 @@ If there is a mistake in the file, cbzread says what it is, and can go on withou
 ## Folders and servers
 
 Without any, cbzread asks for them when it starts. Later, they are in the settings
-under "Library", and `o` in the library adds a folder too. If there are several, each has
-its own section. What you add there is kept in `~/.config/cbzread/added.json`, next to
+under "Library", and `o` in the library adds a folder too. Each folder has
+its own section. Point at its name to pin it, which gives it a tab of its own, or to remove
+it from the library; the files stay. `p` does the former for the folder of the selected
+series. What you add there is kept in `~/.config/cbzread/added.json`, next to
 `config.json`. Only you can read that file, because the addresses of servers are in it.
-cbzread starts again after adding something, because its [sandbox](../SECURITY.md)
-cannot be opened up while it runs. For the same reason it does not accept a folder that
-has its own settings in it, such as your whole home folder.
+cbzread starts again after adding a server, because its [sandbox](../SECURITY.md) cannot
+be opened up while it runs. It does not accept a folder that has its own settings in it,
+such as your whole home folder.
 
 ## Themes
 

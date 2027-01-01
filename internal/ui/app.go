@@ -57,15 +57,15 @@ type Host struct {
 	ToggleFullscreen func()
 	Quit             func()
 	// Choose lets the user pick a comic or a folder. A comic is opened in a new
-	// window, and a folder is added to the library. It reports whether Restart is
-	// needed.
-	Choose func(int) (bool, error)
+	// window, and a folder is added to the library.
+	Choose    func() (Added, error)
+	AddFolder func() (Added, error)
 
 	// The others are about what belongs to the library; see Library. They take the
 	// index of a folder or server, where that matters, and say if the program has
 	// to start again to show the change. Those that open a window return when that
 	// is closed. AddFolder and AddServer may be nil, and then so are all.
-	AddFolder, ForgetFolder, KeepFolder             func(i int) (bool, error)
+	ForgetFolder, KeepFolder                        func(i int) (bool, error)
 	AddServer, EditServer, ForgetServer, KeepServer func(i int) (bool, error)
 	KeepShown                                       func(i int) (bool, error) // add the folder on screen
 	Restart                                         func(i int) (bool, error) // once this window is closed
@@ -110,7 +110,13 @@ type App struct {
 	nextIssue button       // at the end of a comic
 	pending   atomic.Int32 // background work of async
 
-	roots []string
+	roots []string // it is replaced rather than changed
+	// newRoot is a folder that was just added, until its comics are known.
+	newRoot    string
+	folderPins []*folderPin
+	unpinned   map[string]bool // although they may be in config.json
+	tools      map[string]*folderTools
+	lookAgain  bool // search again after this time; guarded by mu
 	// only is whether the program was started to read one comic. There is no way
 	// back to a library from that.
 	only bool
@@ -187,7 +193,7 @@ func New(roots []string, store *progress.Store, host Host) *App {
 		open:     button{icon: drawFolder, tip: "Open a comic, or add a folder", action: keys.Open, drop: 4},
 		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: bars, action: keys.Menu},
 		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, tip: "Look for changes", action: keys.Refresh, drop: 5},
-		resume: grid{tiles: true}, lib: newLibrary(),
+		resume: grid{tiles: true}, lib: newLibrary(), unpinned: map[string]bool{}, tools: map[string]*folderTools{},
 	}
 	if bubbles.Available {
 		a.find = bubbles.Find
@@ -218,10 +224,7 @@ func (a *App) scan(roots []string) {
 		a.mu.Unlock()
 		a.host.Invalidate()
 	}, a.scanProblem)
-	a.mu.Lock()
-	a.scanning = false
-	a.mu.Unlock()
-	a.host.Invalidate()
+	a.scanned()
 }
 
 // rescan looks for comics again. The library stays as it is until that is done.
@@ -233,9 +236,10 @@ func (a *App) rescan() {
 	}
 	a.scanning = true
 	a.problems = slices.DeleteFunc(a.problems, func(p problem) bool { return p.lasting })
+	roots := a.roots
 	go func() {
 		var found []comic.Entry
-		comic.Scan(a.ctx, a.roots, func(e comic.Entry) {
+		comic.Scan(a.ctx, roots, func(e comic.Entry) {
 			if e.Err != nil {
 				a.scanProblem(e.Err)
 			}
@@ -246,9 +250,8 @@ func (a *App) rescan() {
 			a.found = found
 			a.version++
 		}
-		a.scanning = false
 		a.mu.Unlock()
-		a.host.Invalidate()
+		a.scanned()
 	}()
 }
 

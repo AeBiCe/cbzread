@@ -36,7 +36,7 @@ are, and a click hides it again.
 | `continue` | `c` | Continue the comic read last |
 | `open` | `o` | Open a comic in a new window, or add a folder to the library |
 | `refresh` | `r` | Look for changes |
-| `pin` | `p` | Pin a server's page as a tab |
+| `pin` | `p` | Pin a folder, or a page of a server, as a tab |
 | `covers_larger` | `+` `=` `Ctrl++` `Ctrl+=` | Larger covers |
 | `covers_smaller` | `-` `Ctrl+-` | Smaller covers |
 | `covers_normal` | `Ctrl+0` | Normal covers |

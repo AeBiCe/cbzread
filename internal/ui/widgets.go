@@ -377,6 +377,8 @@ type grid struct {
 	level int
 	// sections divide the cells, if there are any. Together they have all cells.
 	sections []section
+	// tools draws on a title that ends at x. It may be nil.
+	tools func(gtx layout.Context, root string, x int)
 	// The cells of the last frame, to keep the place when they change.
 	cols  int
 	size  image.Point
@@ -388,13 +390,15 @@ type grid struct {
 // section is a part of a grid with a title above it.
 type section struct {
 	title string
-	n     int // of cells
+	n     int    // of cells
+	root  string // the folder that it is for
 }
 
 // gridRow is a row of cells, or a title if it has one.
 type gridRow struct {
 	title    string
 	first, n int
+	root     string // as in the section
 }
 
 func (g *grid) layRows(n, cols int) []gridRow {
@@ -406,7 +410,7 @@ func (g *grid) layRows(n, cols int) []gridRow {
 	first := 0
 	for _, s := range all {
 		if s.title != "" {
-			rows = append(rows, gridRow{title: s.title, first: first})
+			rows = append(rows, gridRow{title: s.title, first: first, root: s.root})
 		}
 		for end := first + s.n; first < end; first += cols {
 			rows = append(rows, gridRow{first: first, n: min(cols, end-first)})
@@ -664,10 +668,18 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 			l.MaxLines, l.Font.Weight = 1, font.Bold
 			lgtx := gtx
 			x := left + gtx.Dp(gap)
-			lgtx.Constraints = layout.Constraints{Max: image.Pt(max(view.X-2*x, 1), titleY)}
+			room := view.X - 2*x
+			if g.tools != nil {
+				room -= textDp(gtx, 130)
+			}
+			lgtx.Constraints = layout.Constraints{Max: image.Pt(max(room, 1), titleY)}
 			at := op.Offset(image.Pt(x, textDp(gtx, 10))).Push(gtx.Ops)
-			l.Layout(lgtx)
+			dims := l.Layout(lgtx)
 			at.Pop()
+			if root := g.rows[row].root; g.tools != nil && root != "" {
+				lgtx.Constraints = layout.Constraints{Max: image.Pt(view.X, titleY)}
+				g.tools(lgtx, root, x+dims.Size.X)
+			}
 			return layout.Dimensions{Size: image.Pt(view.X, titleY)}
 		}
 		for col := range g.rows[row].n {
