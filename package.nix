@@ -14,6 +14,8 @@ buildGoModule {
       ./internal
       ./logo.png
       ./cbzread.desktop
+      ./LICENSE
+      ./THIRD_PARTY_LICENSES
       ./main.go
       ./parent.go
       ./reader.go
@@ -21,6 +23,7 @@ buildGoModule {
       ./link.go
     ];
   };
+  # After changing go.mod, set this to the hash that `nix build` reports.
   vendorHash = "sha256-Yqi5hTkpWAjI3b5FceecLHq69pfL5hToITOtG7sQiDQ=";
 
   # Wayland with OpenGL ES only.
@@ -32,6 +35,7 @@ buildGoModule {
 
   postInstall = ''
     install -Dm644 cbzread.desktop -t $out/share/applications
+    install -Dm644 LICENSE THIRD_PARTY_LICENSES -t $out/share/licenses/cbzread
     for size in 48 64 128 256 512; do
       icons=$out/share/icons/hicolor/''${size}x$size/apps
       mkdir -p $icons
@@ -46,6 +50,8 @@ buildGoModule {
 
   meta = {
     description = "Small, secure comic book reader for CBZ files";
+    homepage = "https://github.com/AeBiCe/cbzread";
+    license = lib.licenses.gpl3Plus;
     mainProgram = "cbzread";
     platforms = lib.platforms.linux;
   };

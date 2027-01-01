@@ -2,7 +2,7 @@
 
 `find.onnx` and `boxes.onnx` are parts of `detector-v4-s_int8.onnx` from
 <https://huggingface.co/ogkalu/comic-text-and-bubble-detector>, by ogkalu, under
-the Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>). The
+the Apache License 2.0 (see `LICENSE` here). The
 weights are unchanged. The last part of the model is left out, because the Go
 library that runs it lacks some of the operations there; `detect.go` does what is
 needed between the two parts.
