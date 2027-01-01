@@ -267,22 +267,12 @@ func (a *App) viewMenu() []menuItem {
 		all = append(all, menuItem{label: "Shift pairs", action: keys.ShiftPairs, active: r.shifted, do: a.shiftPairs})
 	}
 	all = append(all, menuItem{label: "Size, for this series"})
-	if r.mode == webtoon {
-		for c := range columns {
-			it := menuItem{label: c.String(), active: r.column == c, do: func() { a.setBookColumn(c) }}
-			if c == (r.column+1)%columns {
-				it.action = keys.Fit
-			}
-			all = append(all, it)
+	for f := range fits {
+		it := menuItem{label: f.String(), active: r.fit == f, do: func() { a.setBookFit(f) }}
+		if f == (r.fit+1)%fits {
+			it.action = keys.Fit // That is where it leads.
 		}
-	} else {
-		for f := range fits {
-			it := menuItem{label: f.String(), active: r.fit == f, do: func() { a.setBookFit(f) }}
-			if f == (r.fit+1)%fits {
-				it.action = keys.Fit // That is where it leads.
-			}
-			all = append(all, it)
-		}
+		all = append(all, it)
 	}
 	if a.differs() {
 		all = append(all, menuItem{label: "All series"}, menuItem{label: "Use this for all", do: a.useForAll})

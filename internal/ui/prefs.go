@@ -89,15 +89,6 @@ func (a *App) setFit(f fit) {
 	}
 }
 
-// setWebtoonFit does the same for webtoons.
-func (a *App) setWebtoonFit(c column) {
-	a.choose(func(s *settings.Settings) { s.WebtoonFit = settings.WebtoonFits[c] })
-	if a.book != nil {
-		a.changeOwn(func(v *progress.SeriesView) { v.WebtoonFit = "" })
-		a.reader.setColumn(c)
-	}
-}
-
 // setBubbleOrder changes from which side speech bubbles are read.
 func (a *App) setBubbleOrder(order string) {
 	if a.book != nil {
@@ -123,10 +114,6 @@ func (a *App) readingMode() mode {
 	return mode(max(slices.Index(settings.Modes, a.prefs.ReadingMode), 0))
 }
 func (a *App) pageFit() fit { return fit(max(slices.Index(settings.Fits, a.prefs.Fit), 0)) }
-
-func (a *App) webtoonFit() column {
-	return column(max(slices.Index(settings.WebtoonFits, a.prefs.WebtoonFit), 0))
-}
 
 func (a *App) setCoverSize(size int) {
 	size = min(max(size, settings.MinCoverSize), settings.MaxCoverSize)

@@ -639,9 +639,10 @@ func TestWebtoon(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "w.cbz")
 	makeComic(t, p, "", 6, image.Pt(400, 3000))
 	d := newDriver(t, p)
+	d.size.X = 800
 	d.settle()
 	d.want("a comic opened by name", viewReader, 0)
-	d.press("3")
+	d.press("3", "W")
 	d.want("start", viewReader, 0)
 	d.shot("webtoon-top")
 	r := &d.a.reader
@@ -730,10 +731,10 @@ func TestPane(t *testing.T) {
 
 	// The strip must keep its place when it gets narrower.
 	d.size.X = 900
-	d.press("3", key.NameF9)
+	d.press("3", "W", key.NameF9)
 	d.want("webtoon, closed", viewReader, 2)
 	d.press(key.NameSpace)
-	width := func() int { return min(800, r.laidIn.X) }
+	width := func() int { return r.laidIn.X }
 	place := func() float32 {
 		return float32(r.strip.Position.First) + float32(r.strip.Position.Offset)/float32(d.a.pageSize(0, image.Pt(width(), 0)).Y)
 	}
@@ -1172,12 +1173,11 @@ func TestWebtoonFit(t *testing.T) {
 	fits := func(what string) {
 		t.Helper()
 		pos := r.strip.Position
-		size := d.a.pageIn(layout.Context{Metric: unit.Metric{PxPerDp: 1}}, r.page, r.column, r.laidIn, 1)
-		if r.column != columnPage || pos.Offset != 0 || pos.First != r.page || size.Y != r.laidIn.Y {
-			t.Errorf("%s: %v, page %d, %+v, size %v in %v", what, r.column, r.page, pos, size, r.laidIn)
+		size := d.a.pageIn(r.page, r.fit, r.laidIn, 1)
+		if r.fit != fitPage || pos.Offset != 0 || pos.First != r.page || size.Y != r.laidIn.Y {
+			t.Errorf("%s: %v, page %d, %+v, size %v in %v", what, r.fit, r.page, pos, size, r.laidIn)
 		}
 	}
-	d.press("W")
 	d.want("fit page", viewReader, 2)
 	fits("fit page")
 	d.shot("webtoon-page")
@@ -1197,12 +1197,12 @@ func TestWebtoonFit(t *testing.T) {
 	d.press("+", "+", "0")
 	d.press("W")
 	d.want("fit width", viewReader, 4)
-	if r.column != columnWidth {
-		t.Errorf("%v", r.column)
+	if r.fit != fitWidth {
+		t.Errorf("%v", r.fit)
 	}
 	d.shot("webtoon-width")
-	d.press("W", "W")
-	if own := d.a.own(); own.WebtoonFit != "page" || own.Fit != "" {
+	d.press("W")
+	if own := d.a.own(); own.Fit != "page" {
 		t.Errorf("stored %+v", own)
 	}
 	// It is there again the next time.
@@ -1212,9 +1212,9 @@ func TestWebtoonFit(t *testing.T) {
 	d.want("again", viewReader, page)
 	fits("again")
 	d.press(",")
-	d.choose("Size of webtoons", 2)
+	d.choose("Size of the pages", 1)
 	d.press(key.NameEscape)
-	if r.column != columnWidth || d.a.progress.View().WebtoonFit != "width" || d.a.own().WebtoonFit != "" {
-		t.Errorf("settings: %v, %+v", r.column, d.a.own())
+	if r.fit != fitWidth || d.a.progress.View().Fit != "width" || d.a.own().Fit != "" {
+		t.Errorf("settings: %v, %+v", r.fit, d.a.own())
 	}
 }

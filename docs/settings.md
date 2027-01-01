@@ -30,7 +30,6 @@ the program last until you quit.
 | `theme` | See below |
 | `reading_mode` | `one-page`, `two-pages` or `webtoon` |
 | `fit` | `page` or `width` |
-| `webtoon_fit` | The same for webtoons: `column` for long strips, `page` or `width` |
 | `bubble_order` | `auto`, `left-to-right` or `right-to-left`, see [Speech bubbles](speech-bubbles.md) |
 | `cover_size` | From -2 to 5; 0 is normal |
 | `text_size` | In percent, from 80 to 200 |
@@ -44,8 +43,8 @@ the program last until you quit.
 | `keys` | Keys by action, see [Keys](keys.md) |
 | `pins` | Pages of a server with their own tab; copy them from `~/.local/state/cbzread/view.json` after pinning them with `p` |
 
-`reading_mode`, `fit` and `webtoon_fit` are for all series in which you have not chosen
-something else while reading. The menu of the ☰ button can use the choice for one series for all.
+`reading_mode` and `fit` are for all series in which you have not chosen something else
+while reading. The menu of the ☰ button can use the choice for one series for all.
 
 If there is a mistake in the file, cbzread says what it is, and can go on without it.
 

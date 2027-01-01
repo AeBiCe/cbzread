@@ -50,7 +50,7 @@ are, and a click hides it again.
 | `webtoon` | `3` | Webtoon |
 | `next_mode` | `m` | Next way to show pages |
 | `shift_pairs` | `s` | Shift the pairs of pages |
-| `fit` | `w` | Fit the page or its width; webtoons also have a size for long strips |
+| `fit` | `w` | Fit the page or its width |
 | `next_issue` | `n` | Next issue |
 | `previous_issue` | `N` | Previous issue |
 | `thumbnails` | `t` `F9` | Thumbnails beside the page |

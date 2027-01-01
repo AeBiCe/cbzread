@@ -34,7 +34,7 @@ func (m mode) String() string {
 	return [...]string{"One page", "Two pages", "Webtoon"}[m]
 }
 
-// fit is how a page fills the window at 100% zoom, outside webtoon mode.
+// fit is how a page fills the window at 100% zoom.
 type fit int
 
 const (
@@ -55,34 +55,16 @@ func (f fit) box(view image.Point) image.Point {
 	return view
 }
 
-// column is how wide the pages of a webtoon are at 100% zoom.
-type column int
-
 const (
-	// For webtoons whose pages are many times higher than wide. Those would be
-	// slivers if they had to fit the window, and too large at its full width.
-	columnNormal column = iota
-	columnPage          // all of a page is visible
-	columnWidth
-	columns
-)
-
-func (c column) String() string {
-	return [...]string{"Long strip", "Fit page", "Fit width"}[c]
-}
-
-const (
-	stripWidth = unit.Dp(800) // of the normal column
-	maxZoom    = 8
-	zoomStep   = 1.25
-	far        = 1e9 // a pan that is certain to be clamped to the edge
+	maxZoom  = 8
+	zoomStep = 1.25
+	far      = 1e9 // a pan that is certain to be clamped to the edge
 )
 
 // reader shows one comic, a page at a time or as one long strip.
 type reader struct {
 	mode    mode
 	fit     fit
-	column  column  // the same for webtoon mode
 	shifted bool    // two pages start with the cover instead of the page after it
 	page    int     // the first on screen, if there are two
 	at      float32 // how far through the comic, from 0 to 1
@@ -112,7 +94,7 @@ type reader struct {
 
 	// What the strip was fitted to in the last frame.
 	laidIn image.Point
-	laidAs column
+	laidAs fit
 
 	showPane bool
 	pane     grid // thumbnails beside the page
@@ -157,13 +139,8 @@ func (r *reader) setMode(m mode) {
 }
 
 func (r *reader) setFit(f fit) {
-	r.fit, r.zoom = f, 1
-	r.jump(r.page)
-}
-
-func (r *reader) setColumn(c column) {
-	r.column, r.zoom, r.pan = c, 1, f32.Point{}
-	if r.stop(); c == columnPage {
+	r.fit, r.zoom, r.pan = f, 1, f32.Point{}
+	if r.stop(); r.mode != webtoon || f == fitPage {
 		r.jump(r.page)
 	}
 }
@@ -520,16 +497,13 @@ func (r *reader) clamp(size, view image.Point) {
 	r.pan.Y, r.room.Y = limit(r.pan.Y, float32(size.Y), float32(view.Y))
 }
 
-// pageIn is the size of page i in a strip with the given column.
-func (a *App) pageIn(gtx layout.Context, i int, c column, view image.Point, zoom float32) image.Point {
-	box := image.Pt(view.X, 0)
-	switch c {
-	case columnNormal:
-		box.X = min(gtx.Dp(stripWidth), view.X)
-	case columnPage:
-		box.Y = max(int(float32(view.Y)*zoom), 1)
-	}
+// pageIn is the size of page i in a strip with the given fit.
+func (a *App) pageIn(i int, f fit, view image.Point, zoom float32) image.Point {
+	box := f.box(view)
 	box.X = max(int(float32(box.X)*zoom), 1)
+	if box.Y > 0 {
+		box.Y = max(int(float32(box.Y)*zoom), 1)
+	}
 	return a.pageSize(i, box)
 }
 
@@ -546,13 +520,13 @@ func (a *App) pageSize(i int, box image.Point) image.Point {
 func (a *App) layoutStrip(gtx layout.Context) {
 	r, b := &a.reader, a.book
 	view := gtx.Constraints.Max
-	if pos := &r.strip.Position; r.laidIn != (image.Point{}) && (r.laidIn != view || r.laidAs != r.column) {
-		// The window, the thumbnail pane or the column changed size; keep the place.
-		before := a.pageIn(gtx, pos.First, r.laidAs, r.laidIn, 1).Y
-		pos.Offset = pos.Offset * a.pageIn(gtx, pos.First, r.column, view, 1).Y / before
+	if pos := &r.strip.Position; r.laidIn != (image.Point{}) && (r.laidIn != view || r.laidAs != r.fit) {
+		// The window, the thumbnail pane or the fit changed; keep the place.
+		before := a.pageIn(pos.First, r.laidAs, r.laidIn, 1).Y
+		pos.Offset = pos.Offset * a.pageIn(pos.First, r.fit, view, 1).Y / before
 	}
-	r.laidIn, r.laidAs = view, r.column
-	size := func(i int) image.Point { return a.pageIn(gtx, i, r.column, view, r.zoom) }
+	r.laidIn, r.laidAs = view, r.fit
+	size := func(i int) image.Point { return a.pageIn(i, r.fit, view, r.zoom) }
 	widest := 0
 	for i := r.strip.Position.First; i < b.PageCount() && i <= r.strip.Position.First+max(r.strip.Position.Count, 1); i++ {
 		widest = max(widest, size(i).X)
@@ -560,7 +534,7 @@ func (a *App) layoutStrip(gtx layout.Context) {
 	r.clamp(image.Pt(widest, 0), view)
 	get := func(i int) (*pix.Image, error) {
 		box := image.Pt(size(i).X, 0)
-		if r.column == columnPage {
+		if r.fit == fitPage {
 			box = layout.FPt(view).Mul(r.zoom).Round()
 		}
 		img, err := a.cache.Get(pix.Key{Book: b.ID(), Page: i}, box, b.fetch(i, box.X))
@@ -727,7 +701,7 @@ func (a *App) readerKeys(gtx layout.Context) {
 		}
 		height := float32(gtx.Constraints.Max.Y)
 		screen := height * 0.85
-		if r.mode == webtoon && r.column == columnPage && r.zoom == 1 {
+		if r.mode == webtoon && r.fit == fitPage && r.zoom == 1 {
 			screen = height // From page to page.
 		}
 		line := float32(gtx.Dp(120))
@@ -763,11 +737,7 @@ func (a *App) readerKeys(gtx layout.Context) {
 		case keys.ShiftPairs:
 			a.shiftPairs()
 		case keys.Fit:
-			if r.mode == webtoon {
-				a.setBookColumn((r.column + 1) % columns)
-			} else {
-				a.setBookFit((r.fit + 1) % fits)
-			}
+			a.setBookFit((r.fit + 1) % fits)
 		case keys.Bars:
 			r.showBar = !r.showBar
 		case keys.NextIssue:

@@ -39,16 +39,12 @@ func TestFit(t *testing.T) {
 	d.press(key.NameRightArrow)
 	d.want("right turns at once", viewReader, 1)
 
-	// It is kept for the next comic, and has no effect on webtoons.
+	// It is kept for the next comic, and the same for webtoons.
 	d.press("Q", "Q", key.NameReturn, key.NameReturn)
 	if r.fit != fitWidth || r.room.Y == 0 {
 		t.Errorf("another comic has %v, room %v", r.fit, r.room)
 	}
 	d.press("M", "M", "W", "M")
-	if r.fit != fitWidth {
-		t.Errorf("changed to %v in webtoon mode", r.fit)
-	}
-	d.press("W")
 	if r.fit != fitPage || r.room != (f32.Point{}) || d.a.own().Fit != "page" {
 		t.Errorf("%v, room %v", r.fit, r.room)
 	}
