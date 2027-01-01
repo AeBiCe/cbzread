@@ -34,6 +34,11 @@ type Entry struct {
 // one to found. It does not follow symbolic links inside a folder. Paths that
 // cannot be read are passed to problem.
 func Scan(ctx context.Context, roots []string, found func(Entry), problem func(error)) {
+	ScanSome(ctx, roots, roots, found, problem)
+}
+
+// ScanSome looks only in some of the roots.
+func ScanSome(ctx context.Context, roots, some []string, found func(Entry), problem func(error)) {
 	seen := map[string]bool{}
 	reals := make([]string, len(roots))
 	for i, root := range roots {
@@ -60,15 +65,12 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 		}
 		return roots[best]
 	}
-	add := func(p, root string) {
+	add := func(p, root string, added time.Time) {
 		if seen[p] {
 			return
 		}
 		seen[p] = true
-		e := Entry{Path: p}
-		if st, err := os.Stat(p); err == nil {
-			e.Added = st.ModTime()
-		}
+		e := Entry{Path: p, Added: added}
 		if root != "" {
 			e.Root = innermost(p)
 		}
@@ -86,12 +88,24 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 		}
 		found(e)
 	}
-	for _, real := range reals {
-		if real == "" {
+	for i, real := range reals {
+		if real == "" || !slices.Contains(some, roots[i]) {
 			continue
 		}
 		if st, err := os.Stat(real); err == nil && !st.IsDir() {
-			add(real, "")
+			add(real, "", st.ModTime())
+			continue
+		}
+		if files, ok, err := listOutside(real); ok {
+			if err != nil {
+				problem(&fs.PathError{Op: "open", Path: real, Err: err})
+			}
+			for _, f := range files {
+				if ctx.Err() != nil {
+					return
+				}
+				add(filepath.Join(real, f.Name), real, f.Added)
+			}
 			continue
 		}
 		filepath.WalkDir(real, func(p string, d fs.DirEntry, err error) error {
@@ -103,7 +117,11 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 				return nil
 			}
 			if d.Type().IsRegular() && strings.EqualFold(filepath.Ext(p), ".cbz") {
-				add(p, real)
+				added := time.Time{}
+				if info, err := d.Info(); err == nil {
+					added = info.ModTime()
+				}
+				add(p, real, added)
 			}
 			return nil
 		})

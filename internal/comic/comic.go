@@ -64,13 +64,21 @@ type File struct {
 // Open opens a CBZ file. Only the archive's directory and its ComicInfo.xml
 // are read; pages are read on demand.
 func Open(name string) (*File, error) {
+	f, ok, err := openOutside(name)
+	if ok {
+		return opened(name, f, err)
+	}
 	// Check before opening: opening a FIFO would block.
 	if st, err := os.Stat(name); err != nil {
 		return nil, err
 	} else if !st.Mode().IsRegular() {
 		return nil, &Error{name, errors.New("not a regular file")}
 	}
-	f, err := os.Open(name)
+	f, err = os.Open(name)
+	return opened(name, f, err)
+}
+
+func opened(name string, f *os.File, err error) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
