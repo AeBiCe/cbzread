@@ -17,6 +17,7 @@ type SeriesView struct {
 	Series      string `json:"series"`
 	ReadingMode string `json:"reading_mode,omitempty"`
 	Fit         string `json:"fit,omitempty"`
+	WebtoonFit  string `json:"webtoon_fit,omitempty"`
 	Shifted     bool   `json:"shifted,omitempty"` // pairs of pages start with the cover
 }
 

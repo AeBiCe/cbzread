@@ -481,16 +481,20 @@ func sizeName(steps int) string {
 
 func (a *App) readingRows() []settingsRow {
 	c := &a.prefs.config
-	var modeChips, fitChips []chip
+	var modeChips, fitChips, columnChips []chip
 	for m := range modes {
 		modeChips = append(modeChips, chip{label: m.String(), active: a.readingMode() == m, do: func() { a.setMode(m) }})
 	}
 	for f := range fits {
 		fitChips = append(fitChips, chip{label: f.String(), active: a.pageFit() == f, do: func() { a.setFit(f) }})
 	}
+	for w := range columns {
+		columnChips = append(columnChips, chip{label: w.String(), active: a.webtoonFit() == w, do: func() { a.setWebtoonFit(w) }})
+	}
 	rows := []settingsRow{
 		{title: "Pages", note: setNote(c.ReadingMode != "", "Unless you chose otherwise for a series"), chips: modeChips},
-		{title: "Size of the pages", note: setNote(c.Fit != "", "The same goes for this, except for webtoons"), chips: fitChips},
+		{title: "Size of the pages", note: setNote(c.Fit != "", "The same, except for webtoons"), chips: fitChips},
+		{title: "Size of webtoons", note: setNote(c.WebtoonFit != "", "Unless you chose otherwise for a series"), chips: columnChips},
 		{title: "Blur the thumbnails of unread pages", note: setNote(c.BlurThumbnails != nil, ""), chips: onOff(a.Blur, a.setBlur)},
 	}
 	if a.Blur {

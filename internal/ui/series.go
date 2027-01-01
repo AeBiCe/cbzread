@@ -49,6 +49,7 @@ func (a *App) useOwn() {
 	own, r := a.own(), &a.reader
 	r.mode = mode(max(slices.Index(settings.Modes, cmp.Or(own.ReadingMode, a.prefs.ReadingMode)), 0))
 	r.fit = fit(max(slices.Index(settings.Fits, cmp.Or(own.Fit, a.prefs.Fit)), 0))
+	r.column = column(max(slices.Index(settings.WebtoonFits, cmp.Or(own.WebtoonFit, a.prefs.WebtoonFit)), 0))
 	r.shifted = own.Shifted
 }
 
@@ -62,6 +63,11 @@ func (a *App) setBookFit(f fit) {
 	a.changeOwn(func(v *progress.SeriesView) { v.Fit = settings.Fits[f] })
 }
 
+func (a *App) setBookColumn(c column) {
+	a.reader.setColumn(c)
+	a.changeOwn(func(v *progress.SeriesView) { v.WebtoonFit = settings.WebtoonFits[c] })
+}
+
 func (a *App) shiftPairs() {
 	r := &a.reader
 	r.shifted = !r.shifted
@@ -70,22 +76,28 @@ func (a *App) shiftPairs() {
 
 // differs reports whether the open comic is shown in another way than others.
 func (a *App) differs() bool {
-	return a.reader.mode != a.readingMode() || (a.reader.mode != webtoon && a.reader.fit != a.pageFit())
+	r := &a.reader
+	if r.mode == webtoon && r.column != a.webtoonFit() {
+		return true
+	}
+	return r.mode != a.readingMode() || (r.mode != webtoon && r.fit != a.pageFit())
 }
 
 // useForAll shows all comics like the open one.
 func (a *App) useForAll() {
-	mode, fit := settings.Modes[a.reader.mode], settings.Fits[a.reader.fit]
+	mode, fit, strip := settings.Modes[a.reader.mode], settings.Fits[a.reader.fit], settings.WebtoonFits[a.reader.column]
 	before, old := a.prefs.Settings, a.progress.View()
 	a.offer("All series are now shown like this", "Undo", func() {
-		a.prefs.ReadingMode, a.prefs.Fit = before.ReadingMode, before.Fit
-		a.changeView(func(v *progress.View) { v.ReadingMode, v.Fit, v.Series = old.ReadingMode, old.Fit, old.Series })
+		a.prefs.ReadingMode, a.prefs.Fit, a.prefs.WebtoonFit = before.ReadingMode, before.Fit, before.WebtoonFit
+		a.changeView(func(v *progress.View) {
+			v.ReadingMode, v.Fit, v.WebtoonFit, v.Series = old.ReadingMode, old.Fit, old.WebtoonFit, old.Series
+		})
 	})
-	a.choose(func(s *settings.Settings) { s.ReadingMode, s.Fit = mode, fit })
+	a.choose(func(s *settings.Settings) { s.ReadingMode, s.Fit, s.WebtoonFit = mode, fit, strip })
 	a.changeView(func(v *progress.View) {
 		all := []progress.SeriesView{}
 		for _, s := range v.Series {
-			if s.ReadingMode, s.Fit = "", ""; s.Shifted {
+			if s.ReadingMode, s.Fit, s.WebtoonFit = "", "", ""; s.Shifted {
 				all = append(all, s)
 			}
 		}

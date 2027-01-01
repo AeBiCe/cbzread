@@ -712,14 +712,15 @@ func TestPane(t *testing.T) {
 	d.press("3", key.NameF9)
 	d.want("webtoon, closed", viewReader, 2)
 	d.press(key.NameSpace)
+	width := func() int { return min(800, r.laidIn.X) }
 	place := func() float32 {
-		return float32(r.strip.Position.First) + float32(r.strip.Position.Offset)/float32(d.a.pageSize(0, r.base).Y)
+		return float32(r.strip.Position.First) + float32(r.strip.Position.Offset)/float32(d.a.pageSize(0, image.Pt(width(), 0)).Y)
 	}
-	before, base := place(), r.base
+	before, base := place(), width()
 	d.press("T")
 	d.shot("pane-webtoon")
-	if diff := place() - before; r.base == base || diff < -0.01 || diff > 0.01 {
-		t.Errorf("width %d to %d moved from %v to %v", base, r.base, before, place())
+	if diff := place() - before; width() == base || diff < -0.01 || diff > 0.01 {
+		t.Errorf("width %d to %d moved from %v to %v", base, width(), before, place())
 	}
 	d.press(key.NameEscape)
 	d.want("Escape leaves the reader", viewComic, 0)
@@ -1140,5 +1141,60 @@ func TestProblems(t *testing.T) {
 	again.settle()
 	if p := again.a.problems; len(p) != 1 || !strings.Contains(p[0].text, "new") {
 		t.Errorf("the next time: %v", p)
+	}
+}
+
+func TestWebtoonFit(t *testing.T) {
+	d := openReader(t)
+	r := &d.a.reader
+	d.press("3", key.NameRightArrow, key.NameRightArrow)
+	d.want("webtoon", viewReader, 2)
+	fits := func(what string) {
+		t.Helper()
+		pos := r.strip.Position
+		size := d.a.pageIn(layout.Context{Metric: unit.Metric{PxPerDp: 1}}, r.page, r.column, r.laidIn, 1)
+		if r.column != columnPage || pos.Offset != 0 || pos.First != r.page || size.Y != r.laidIn.Y {
+			t.Errorf("%s: %v, page %d, %+v, size %v in %v", what, r.column, r.page, pos, size, r.laidIn)
+		}
+	}
+	d.press("W")
+	d.want("fit page", viewReader, 2)
+	fits("fit page")
+	d.shot("webtoon-page")
+	// It stays that way with the bars, when turning pages and by the screen.
+	top := r.top
+	d.press("I")
+	if r.top == top {
+		t.Error("the bars are as before")
+	}
+	fits("with other bars")
+	d.press("I", key.NameRightArrow)
+	d.want("next", viewReader, 3)
+	fits("next")
+	d.press(key.NameSpace)
+	d.want("a screen further", viewReader, 4)
+	fits("a screen further")
+	d.press("+", "+", "0")
+	d.press("W")
+	d.want("fit width", viewReader, 4)
+	if r.column != columnWidth {
+		t.Errorf("%v", r.column)
+	}
+	d.shot("webtoon-width")
+	d.press("W", "W")
+	if own := d.a.own(); own.WebtoonFit != "page" || own.Fit != "" {
+		t.Errorf("stored %+v", own)
+	}
+	// It is there again the next time.
+	page := r.page
+	d.press("Q")
+	d.press(key.NameReturn)
+	d.want("again", viewReader, page)
+	fits("again")
+	d.press(",")
+	d.choose("Size of webtoons", 2)
+	d.press(key.NameEscape)
+	if r.column != columnWidth || d.a.progress.View().WebtoonFit != "width" || d.a.own().WebtoonFit != "" {
+		t.Errorf("settings: %v, %+v", r.column, d.a.own())
 	}
 }
