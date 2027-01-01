@@ -20,9 +20,9 @@ missing is seeing them together: the gallery above, and one search for all.
 
 ## OPDS 2.0
 
-The JSON version of OPDS; see `specs/opds-2.0.md`. Worth adding once a server
-offers something in it that is missing from OPDS 1.2 with page streaming. Kavita
-only has OPDS 1.
+The JSON version of [OPDS](https://specs.opds.io/opds-2.0). Worth adding once a
+server offers something in it that is missing from OPDS 1.2 with page streaming.
+Kavita only has OPDS 1.
 
 ## AVIF
 
