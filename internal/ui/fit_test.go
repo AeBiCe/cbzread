@@ -54,7 +54,7 @@ func TestFit(t *testing.T) {
 		t.Errorf("%v, room %v", r.fit, r.room)
 	}
 	d.press("W")
-	if r.fit != fitPage || r.room != (f32.Point{}) || d.a.progress.View().Fit != "page" {
+	if r.fit != fitPage || r.room != (f32.Point{}) || d.a.own().Fit != "page" {
 		t.Errorf("%v, room %v", r.fit, r.room)
 	}
 }

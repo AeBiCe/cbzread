@@ -510,6 +510,9 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 	}, a.host.Invalidate)
 	b.mark = func(read bool) { a.markRemote(s, f, read, i) }
 	b.known = func() int { return f.entries[i].Page }
+	if b.series = e.ID(); f.comics && f.page != "" {
+		b.series = s.Name + ": " + f.page
+	}
 	b.folder, b.hold = f, func() bool { return f.refreshing }
 	if f.comics { // Else it is a mix, without a next one.
 		b.shelf = &shelf{

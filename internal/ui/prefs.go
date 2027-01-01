@@ -68,20 +68,23 @@ func (a *App) changeView(f func(*progress.View)) {
 	}
 }
 
-// setMode changes how all comics are read.
+// setMode changes how comics are read, unless something else was chosen for their
+// series. It also counts for the open comic.
 func (a *App) setMode(m mode) {
+	a.choose(func(s *settings.Settings) { s.ReadingMode = settings.Modes[m] })
 	if a.book != nil {
+		a.changeOwn(func(v *progress.SeriesView) { v.ReadingMode = "" })
 		a.reader.setMode(m)
 	}
-	a.choose(func(s *settings.Settings) { s.ReadingMode = settings.Modes[m] })
 }
 
-// setFit changes how the pages of all comics fill the window.
+// setFit does the same for how pages fill the window.
 func (a *App) setFit(f fit) {
+	a.choose(func(s *settings.Settings) { s.Fit = settings.Fits[f] })
 	if a.book != nil {
+		a.changeOwn(func(v *progress.SeriesView) { v.Fit = "" })
 		a.reader.setFit(f)
 	}
-	a.choose(func(s *settings.Settings) { s.Fit = settings.Fits[f] })
 }
 
 // setBubbleOrder changes from which side speech bubbles are read.

@@ -9,6 +9,16 @@ import (
 	"cbzread/internal/settings"
 )
 
+// SeriesView is how the user wants to read one series, where that differs from the
+// settings.
+type SeriesView struct {
+	// Series is a name for the series that has no secret in it.
+	Series      string `json:"series"`
+	ReadingMode string `json:"reading_mode,omitempty"`
+	Fit         string `json:"fit,omitempty"`
+	Shifted     bool   `json:"shifted,omitempty"` // pairs of pages start with the cover
+}
+
 // View is what the user has chosen in the program, and how it was left.
 type View struct {
 	settings.Settings
@@ -16,6 +26,8 @@ type View struct {
 	Tab string `json:"tab,omitempty"`
 	// Dismissed has the problems that the user does not want to see again.
 	Dismissed []string `json:"dismissed,omitempty"`
+	// Series has those with settings of their own, the one used last first.
+	Series []SeriesView `json:"series,omitempty"`
 }
 
 func viewPath(path string) string {

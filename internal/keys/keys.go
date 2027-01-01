@@ -33,6 +33,7 @@ const (
 	Help       Action = "help"
 	Settings   Action = "settings"
 	Undo       Action = "undo"
+	Menu       Action = "menu"
 
 	Search       Action = "search"
 	NextTab      Action = "next_tab"
@@ -101,6 +102,7 @@ type Group struct {
 var Groups = []Group{
 	{"Everywhere", []Info{
 		{Help, "Show the keys", anywhere, "H,?"},
+		{Menu, "Show what can be done here", anywhere, "F10"},
 		{Settings, "Settings", anywhere, "comma"},
 		{Back, "Go back; in the library, quit", anywhere, "q,Backspace"},
 		{Quit, "Quit", anywhere, "Ctrl+q"},
@@ -137,7 +139,7 @@ var Groups = []Group{
 		{MarkAll, "Mark the whole series", detail, "U"},
 		{Blur, "Blur unread pages, or not", detail, "b"},
 		{Problems, "Show what went wrong", covers, "e"},
-		{Dismiss, "Dismiss what went wrong", problems, "d"},
+		{Dismiss, "Hide what went wrong", problems, "d"},
 	}},
 	{"Reading", []Info{
 		{OnePage, "One page", reading, "1"},

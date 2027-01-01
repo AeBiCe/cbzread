@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -59,10 +60,17 @@ type button struct {
 	primary bool        // the main action of the page
 	small   bool        // as high as others, although it is primary
 	active  bool        // stands for what is being shown
+	more    bool        // opens a menu
 	accent  bool        // has the accent color, but only in its text
 	action  keys.Action // what it does, if there is a key for that as well
 	click   gesture.Click
 	clicked bool // in the current frame
+	// tip is shown while the pointer rests on the button, in place of the label.
+	tip     string
+	end     bool // it is at the right edge of the window
+	hovered time.Time
+	drop    int // the buttons with the highest are left out first if there is no room
+	x       int // where it is in the header
 }
 
 func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
@@ -82,6 +90,12 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		inset = layout.Inset{Top: 10, Bottom: 10, Left: 28, Right: 28}
 	}
 	dims := inset.Layout(gtx, l.Layout)
+	if b.more {
+		at := layout.FPt(image.Pt(dims.Size.X-gtx.Dp(4), dims.Size.Y/2))
+		dims.Size.X += gtx.Dp(moreWidth)
+		d := float32(gtx.Dp(4))
+		line(gtx, colDim, float32(gtx.Dp(2))*0.8, at.Add(f32.Pt(-d, -d/2)), at.Add(f32.Pt(0, d/2)), at.Add(f32.Pt(d, -d/2)))
+	}
 	call := macro.Stop()
 	if b.icon != nil {
 		// It is as high as with a label.
@@ -104,19 +118,87 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	pointer.CursorPointer.Add(gtx.Ops)
 	b.click.Add(gtx.Ops)
 	call.Add(gtx.Ops)
+	b.showTip(gtx, th, dims.Size)
 	return dims
+}
+
+// width is how wide the button is, without drawing it.
+func (b *button) width(gtx layout.Context, th *material.Theme) int {
+	if b.icon != nil {
+		return gtx.Dp(40)
+	}
+	w := labelWidth(gtx, th, 14, b.label) + gtx.Dp(28)
+	if b.more {
+		w += gtx.Dp(moreWidth)
+	}
+	return w
+}
+
+// moreWidth is the room for the sign that a button opens a menu.
+const moreWidth = unit.Dp(10)
+
+func labelWidth(gtx layout.Context, th *material.Theme, size unit.Sp, s string) int {
+	if s == "" {
+		return 0
+	}
+	l := material.Label(th, size, s)
+	l.MaxLines = 1
+	gtx.Constraints = layout.Constraints{Max: image.Pt(1e5, 1e5)}
+	macro := op.Record(gtx.Ops)
+	dims := l.Layout(gtx)
+	macro.Stop()
+	return dims.Size.X
+}
+
+// makeRoom leaves out what does not fit next to the title: first the status, and
+// then the buttons that can best be missed. All of those are in the menu too.
+func (a *App) makeRoom(gtx layout.Context, title int, status string, left, right []*button) (string, []*button, []*button) {
+	gap := gtx.Dp(8)
+	total := func() int {
+		w := title + labelWidth(gtx, a.th, 14, status)
+		for _, b := range slices.Concat(left, right) {
+			w += b.width(gtx, a.th) + gap
+		}
+		return w
+	}
+	if total() > gtx.Constraints.Max.X {
+		status = ""
+	}
+	for total() > gtx.Constraints.Max.X {
+		worst := 0
+		for _, b := range slices.Concat(left, right) {
+			worst = max(worst, b.drop)
+		}
+		if worst == 0 {
+			break
+		}
+		gone := func(b *button) bool {
+			if b.drop == worst {
+				b.clicked = false
+			}
+			return b.drop == worst
+		}
+		left, right = slices.DeleteFunc(slices.Clone(left), gone), slices.DeleteFunc(slices.Clone(right), gone)
+	}
+	return status, left, right
 }
 
 // header has a title between two groups of buttons. The status is next to the
 // right one.
 func (a *App) header(gtx layout.Context, title, status string, left, right []*button) layout.Dimensions {
 	return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		room := min(labelWidth(gtx, a.th, 18, title), gtx.Dp(160)) + gtx.Dp(20)
+		status, left, right := a.makeRoom(gtx, room, status, left, right)
 		var row []layout.FlexChild
+		x := gtx.Dp(12)
 		for _, b := range left {
 			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				b.x = x
+				dims := layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return b.layout(gtx, a.th)
 				})
+				x += dims.Size.X
+				return dims
 			}))
 		}
 		row = append(row,
@@ -133,6 +215,7 @@ func (a *App) header(gtx layout.Context, title, status string, left, right []*bu
 			}),
 		)
 		for _, b := range right {
+			b.end = true
 			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return b.layout(gtx, a.th)

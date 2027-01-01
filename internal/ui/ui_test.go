@@ -213,6 +213,24 @@ func (d *driver) tap(b *button) {
 	d.t.Fatalf("there is no button %q", b.label)
 }
 
+// chooseItem chooses an item of the open menu with the keyboard.
+func (d *driver) chooseItem(label string) {
+	d.t.Helper()
+	if d.a.popup.items == nil {
+		d.t.Fatal("there is no menu")
+	}
+	items := d.a.popup.items()
+	d.a.popup.sel = -1
+	for range items {
+		d.press0(key.NameDownArrow)
+		if items[d.a.popup.sel].label == label {
+			d.press(key.NameReturn)
+			return
+		}
+	}
+	d.t.Fatalf("there is no %q in the menu", label)
+}
+
 // typeText sends text the way a window does: a key press, then the text.
 func (d *driver) typeText(s string) {
 	for _, r := range s {
@@ -874,19 +892,163 @@ func TestCoverSize(t *testing.T) {
 	}
 }
 
-func TestModeIsKept(t *testing.T) {
+func TestModeIsKeptPerSeries(t *testing.T) {
 	d := openReader(t)
+	mode := func(what string, want mode) {
+		t.Helper()
+		if d.a.view != viewReader || d.a.reader.mode != want {
+			t.Errorf("%s: view %d, mode %v", what, d.a.view, d.a.reader.mode)
+		}
+	}
 	d.press("3", "Q", "Q", key.NameRightArrow, key.NameReturn, key.NameReturn)
-	d.want("another comic", viewReader, 0)
-	if d.a.reader.mode != webtoon {
-		t.Error("webtoon mode was forgotten")
+	mode("the same series", webtoon)
+	d.press("Q", "Q", "Q", key.NameEnd, key.NameLeftArrow, key.NameReturn, key.NameReturn)
+	if d.a.view != viewReader {
+		d.press(key.NameReturn)
 	}
-	if d.a.progress.View().ReadingMode != "webtoon" {
-		t.Error("webtoon mode was not saved")
+	mode("another series", paged)
+	if all := d.a.progress.View().Series; len(all) != 1 || all[0].Series != "local: Long Series Name" || all[0].ReadingMode != "webtoon" {
+		t.Errorf("stored %+v", all)
 	}
-	d.press("1", "Q", "Q", key.NameReturn, key.NameReturn)
-	if d.a.reader.mode != paged {
-		t.Error("page mode was forgotten")
+	// It can be used for all, and that undone.
+	d.press("2", "W")
+	d.shot("view-menu-before")
+	d.tap(&d.a.mode)
+	d.shot("view-menu")
+	d.chooseItem("Use this for all")
+	if v := d.a.progress.View(); len(v.Series) != 0 || v.ReadingMode != "two-pages" || v.Fit != "width" {
+		t.Errorf("for all: %+v", v)
+	}
+	d.chord(key.ModCtrl, "Z")
+	if v := d.a.progress.View(); len(v.Series) != 2 || d.a.readingMode() != paged {
+		t.Errorf("undone: %+v", v)
+	}
+	// The settings count for the open one as well.
+	d.press(",")
+	d.choose("Pages", 2)
+	d.press(key.NameEscape)
+	mode("settings", webtoon)
+	if d.a.own().ReadingMode != "" {
+		t.Error("it still has its own")
+	}
+}
+
+func TestEndCard(t *testing.T) {
+	d := openReader(t)
+	d.press(key.NameEnd)
+	d.drag(800, 400, 300, 400)
+	if !d.a.reader.card || d.a.reader.page != 8 {
+		t.Fatalf("no card: page %d", d.a.reader.page)
+	}
+	d.shot("end-card")
+	d.press(key.NameLeftArrow)
+	if d.a.reader.card || d.a.reader.page != 8 {
+		t.Error("left did not put it away")
+	}
+	d.now = d.now.Add(time.Second)
+	d.wheel(100)
+	d.wheel(100)
+	if !d.a.reader.card || d.a.book.Info().Number != "1" {
+		t.Error("the wheel must not go on")
+	}
+	d.press0(key.NameLeftArrow, key.NameRightArrow, key.NameRightArrow, key.NameRightArrow)
+	if d.a.book.Info().Number != "1" {
+		t.Error("a key held down went on")
+	}
+	d.now = d.now.Add(time.Second)
+	d.press(key.NameRightArrow)
+	if d.want("next issue", viewReader, 0); d.a.book.Info().Number != "2" {
+		t.Errorf("in %s", d.a.book.Info().Number)
+	}
+	d.press("3", key.NameEnd)
+	d.press(key.NameRightArrow) // To the bottom of the page.
+	d.press(key.NameRightArrow)
+	if !d.a.reader.card {
+		t.Error("no card in a webtoon")
+	}
+	d.tap(&d.a.leave)
+	d.want("back to the series", viewSeries, 0)
+	if !d.a.readState(d.a.library[0].Issues[1]).finished {
+		t.Error("not finished")
+	}
+	d.press(key.NameEnd, key.NameReturn, key.NameReturn, key.NameEnd)
+	d.press(key.NameRightArrow, key.NameRightArrow)
+	d.shot("end-card-last")
+	if d.want("the last one", viewReader, 8); d.a.book.Info().Number != "12" {
+		t.Errorf("in %s", d.a.book.Info().Number)
+	}
+}
+
+func TestBarsDoNotCoverThePage(t *testing.T) {
+	d := openReader(t)
+	r := &d.a.reader
+	if r.top < 40 || !r.showBar {
+		t.Fatalf("top %d", r.top)
+	}
+	area := func() image.Rectangle { return r.guide.areas[0].rect }
+	if got := area(); got.Min.Y != 0 || got.Dy() > 800-r.top-44 {
+		t.Errorf("the page takes %v below %d", got, r.top)
+	}
+	d.press("I")
+	if got := area(); got.Dy() < 799 {
+		t.Errorf("without bars: %v", got)
+	}
+	// A strip starts below the bar, and does not move when that goes away.
+	d.press("3", "I")
+	if r.top == 0 || r.strip.Position.Offset != 0 {
+		t.Errorf("top %d, %+v", r.top, r.strip.Position)
+	}
+	d.press(key.NameSpace)
+	place := func() int { return r.strip.Position.Offset - r.top }
+	before := place()
+	d.press("I")
+	if got := place(); got != before {
+		t.Errorf("it moved from %d to %d", before, got)
+	}
+}
+
+func TestTips(t *testing.T) {
+	d := openReader(t)
+	d.queue(mouse(pointer.Move, 0, 950, 26))
+	d.now = d.now.Add(time.Second)
+	d.frame()
+	d.frame()
+	d.shot("tip")
+	if got := withKey("Next issue", d.a.next.action); got != "Next issue (n)" || d.a.next.hovered.IsZero() {
+		t.Errorf("%q, hovered %v", got, d.a.next.hovered)
+	}
+}
+
+func TestMenu(t *testing.T) {
+	d := newDriver(t, makeLibrary(t))
+	d.settle()
+	d.press(key.NameF10)
+	d.shot("menu-library")
+	d.press(key.NameDownArrow, key.NameUpArrow, key.NameEscape)
+	d.want("closed", viewLibrary, 0)
+	if d.a.popup.items != nil {
+		t.Error("still open")
+	}
+	d.press(key.NameReturn, key.NameReturn, key.NameReturn)
+	d.tap(&d.a.menu)
+	d.shot("menu-reader")
+	d.chooseItem("Two pages")
+	if d.a.reader.mode != twoPages {
+		t.Error("not two pages")
+	}
+	d.press(key.NameF10)
+	d.chooseItem("Full screen")
+	if d.full != 1 {
+		t.Error("not full screen")
+	}
+	// All buttons stay reachable in a narrow window.
+	d.size = image.Pt(360, 500)
+	d.settle()
+	d.shot("reader-narrow")
+	d.tap(&d.a.menu)
+	d.chooseItem("Next issue")
+	if d.a.book.Info().Number != "2" {
+		t.Error("not the next one")
 	}
 }
 
@@ -903,7 +1065,7 @@ func TestNextIssue(t *testing.T) {
 	number("Enter does nothing before the end", "1")
 	d.press(key.NameEnd)
 	d.shot("next-issue")
-	d.click(1010, 26)
+	d.tap(&d.a.next)
 	number("Next in the bar", "2")
 	d.shot("bar-both")
 	d.press("N")

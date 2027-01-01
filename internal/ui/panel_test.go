@@ -105,6 +105,7 @@ func TestSettingsTabs(t *testing.T) {
 		t.Helper()
 		d.want(what, want, 0)
 		d.click(1068, 26) // It is in the same place everywhere.
+		d.chooseItem("Settings")
 		if d.a.panel.kind != settingsPanel {
 			t.Errorf("%s: the button does not show the settings", what)
 		}
@@ -176,7 +177,7 @@ func TestSettings(t *testing.T) {
 	d.press(",")
 	d.shot("settings")
 	d.choose("Pages", 1)
-	d.choose("Fit", 1)
+	d.choose("Size of the pages", 1)
 	d.choose("Blur the thumbnails of unread pages", 1)
 	d.choose("Size of the covers", 2)
 	if d.choose("Theme", 1); colBg != lightColors.bg {

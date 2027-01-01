@@ -75,10 +75,12 @@ type App struct {
 	in       keyInput
 	panel    panel
 	notice   notice
+	popup    menu
 	ctx      context.Context
 	cancel   context.CancelFunc
 	view     view
-	empty    string // shown when there are no comics
+	now      time.Time // of the current frame
+	empty    string    // shown when there are no comics
 
 	servers []*server
 	source  int // index in servers, or -1 for the local library
@@ -135,9 +137,11 @@ type App struct {
 	backTo    button
 	back      button
 	mode      button
-	fit       button
 	window    bool // tag for the mouse buttons that work everywhere
 	thumbs    button
+	shift     button
+	full      button
+	leave     button   // to the series, at the end of a comic
 	find      findFunc // finds speech bubbles, or nil
 	finding   bool
 }
@@ -150,11 +154,12 @@ func New(roots []string, empty string, store *progress.Store, host Host) *App {
 	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
 	a := &App{
 		host: host, th: th, empty: empty, progress: store, scanning: true,
-		back: button{label: "Back"}, thumbs: button{label: "Thumbnails"}, roots: roots, search: newSearch(),
+		back: button{label: "Back", action: keys.Back}, thumbs: button{label: "Thumbnails", action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
+		mode: button{more: true, tip: "How to show the pages", drop: 1}, full: button{icon: fourCorners, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
-		previous: button{label: "Previous"}, next: button{label: "Next"}, nextIssue: button{primary: true},
-		open: button{label: "Open…", action: keys.Open}, menu: button{icon: bars},
-		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, action: keys.Refresh},
+		previous: button{label: "Previous issue", action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
+		open: button{label: "Open…", action: keys.Open}, menu: button{icon: bars, tip: "Menu", action: keys.Menu},
+		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, tip: "Look for changes", action: keys.Refresh},
 		resume: grid{tiles: true},
 	}
 	if bubbles.Available {
@@ -284,6 +289,7 @@ func (a *App) syncLibrary() (scanning bool) {
 // Layout handles input and draws one frame.
 func (a *App) Layout(gtx layout.Context) {
 	a.runPosted()
+	tipKeys, a.now = a.in.keys, gtx.Now
 	scanning := a.syncLibrary()
 	if !scanning && !a.started {
 		a.started = true
@@ -303,6 +309,9 @@ func (a *App) Layout(gtx layout.Context) {
 	if a.panel.kind != noPanel {
 		// The panel is drawn last, and gets all input.
 		defer a.layoutPanel(gtx)
+		gtx = gtx.Disabled()
+	} else if a.popup.items != nil {
+		defer a.layoutMenu(gtx)
 		gtx = gtx.Disabled()
 	}
 	a.globalKeys(gtx)
@@ -325,7 +334,7 @@ func (a *App) Layout(gtx layout.Context) {
 	}
 	if a.menu.clicked { // It is on every page.
 		a.menu.clicked = false
-		a.openPanel(settingsPanel)
+		a.openMenu(-1, a.mainMenu)
 	}
 	a.cache.EndFrame()
 }
@@ -344,7 +353,9 @@ func (a *App) mouseBack(gtx layout.Context) {
 			return
 		}
 		if e, ok := ev.(pointer.Event); ok && e.Buttons == pointer.ButtonQuaternary {
-			if a.panel.kind != noPanel {
+			if a.popup.items != nil {
+				a.closeMenu()
+			} else if a.panel.kind != noPanel {
 				a.closePanel()
 			} else if !a.atTop() {
 				a.goBack()
@@ -377,7 +388,7 @@ func (a *App) globalKeys(gtx layout.Context) {
 	for {
 		action, ok := a.in.whileTyping(gtx, keys.Quit, keys.Fullscreen)
 		if !ok && !typing {
-			action, ok = a.in.next(gtx, keys.Quit, keys.Fullscreen, keys.Help, keys.Settings, keys.Back)
+			action, ok = a.in.next(gtx, keys.Quit, keys.Fullscreen, keys.Help, keys.Menu, keys.Settings, keys.Back)
 		}
 		if !ok {
 			return
@@ -391,6 +402,9 @@ func (a *App) globalKeys(gtx layout.Context) {
 			a.openPanel(helpPanel)
 		case keys.Settings:
 			a.openPanel(settingsPanel)
+		case keys.Menu:
+			a.openMenu(-1, a.mainMenu)
+			a.popup.move(a.mainMenu(), 1)
 		case keys.Back:
 			if a.atTop() {
 				// Backspace is easily pressed once too often.
@@ -465,6 +479,7 @@ func (a *App) openComic(s comic.Series, i int) bool {
 	}, a.host.Invalidate)
 	b.mark = func(read bool) { a.markLocal(read, e) }
 	b.known = func() int { return a.readState(e).page }
+	b.series = localTab + ": " + s.Name
 	b.shelf = &shelf{
 		at:       i,
 		len:      func() int { return len(s.Issues) },
@@ -487,7 +502,7 @@ func (a *App) showBook(b *openBook, page int) {
 	}
 	a.pages = newDetail(32) // Only a page number below each thumbnail.
 	a.reader = newReader()
-	a.reader.fit, a.reader.mode = a.pageFit(), a.readingMode()
+	a.useOwn()
 	a.saved = -1
 	if page >= 0 {
 		a.saved = min(page, b.PageCount()-1)
@@ -533,6 +548,7 @@ type openBook struct {
 	shelf  *shelf               // nil if there is none
 	mark   func(read bool)      // as read or unread
 	folder *folder              // of a server, or nil
+	series string               // what it belongs to; see SeriesView
 	hold   func() bool          // whether to wait with saving; it may be nil
 	known  func() int           // the page last read, or -1
 	// preview shows a cover until the first page has loaded. It may be nil.

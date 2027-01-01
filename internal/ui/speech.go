@@ -217,7 +217,7 @@ func (a *App) layoutGuide(gtx layout.Context) {
 	// before it is needed.
 	large := map[int]*pix.Image{}
 	for _, p := range g.areas {
-		box := view.Mul(3)
+		box := r.whole.Mul(3)
 		img, _ := a.cache.Get(pix.Key{Book: a.book.ID(), Page: p.page, Use: pix.Large}, box, a.book.fetch(p.page, box.X))
 		if img == nil {
 			img = a.cache.Peek(pix.Key{Book: a.book.ID(), Page: p.page})

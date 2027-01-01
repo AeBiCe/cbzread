@@ -283,7 +283,8 @@ func TestTryAgain(t *testing.T) {
 	d.want("issue", viewComic, 0)
 	d.press(key.NameReturn)
 	if d.a.reader.failed == nil {
-		d.shot("page-failed"); t.Fatalf("the page was shown: view %d, page %d, notice %q", d.a.view, d.a.reader.page, d.a.notice.text)
+		d.shot("page-failed")
+		t.Fatalf("the page was shown: view %d, page %d, notice %q", d.a.view, d.a.reader.page, d.a.notice.text)
 	}
 	d.shot("page-failed")
 	up(false)

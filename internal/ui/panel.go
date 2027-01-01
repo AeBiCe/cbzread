@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 
 	"gioui.org/font"
@@ -270,7 +271,21 @@ func (a *App) askKey(gtx layout.Context) {
 	}
 }
 
-// layoutHelp lists all keys in two columns.
+// keysHere returns the keys for an action, without those that do something else
+// on the page that is open.
+func (a *App) keysHere(action keys.Action) []keys.Key {
+	all := slices.Clone(a.in.keys.Keys(action))
+	other := map[keys.Action]keys.Action{keys.Search: keys.PageDown}
+	if a.view == viewLibrary || a.view == viewServer {
+		other = map[keys.Action]keys.Action{keys.PageDown: keys.Search}
+	}
+	if o, ok := other[action]; ok {
+		all = slices.DeleteFunc(all, func(k keys.Key) bool { return slices.Contains(a.in.keys.Keys(o), k) })
+	}
+	return all
+}
+
+// layoutHelp lists all keys in two columns, with those for the open page first.
 func (a *App) layoutHelp(gtx layout.Context) {
 	group := func(g keys.Group) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -281,7 +296,7 @@ func (a *App) layoutHelp(gtx layout.Context) {
 			})}
 			for _, i := range g.Actions {
 				text := "–"
-				if all := a.in.keys.Keys(i.Action); len(all) > 0 {
+				if all := a.keysHere(i.Action); len(all) > 0 {
 					var s []string
 					for _, k := range all {
 						s = append(s, shown(k))
@@ -307,26 +322,29 @@ func (a *App) layoutHelp(gtx layout.Context) {
 		})
 	}
 	mouse := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		l := material.Label(a.th, 13, "Escape goes back everywhere.\n\nWith the mouse: click the left or right of a page to turn it, and the middle for the bars. "+
+		l := material.Label(a.th, 13, "Escape goes back everywhere.\n\nWith the mouse: click the left or right of a page to turn it, and the middle for the bars. On a touchscreen, swipe to turn a page and use two fingers to zoom. "+
 			"Ctrl with the wheel zooms, or changes the size of the covers. The back button goes back.")
 		l.Color = colDim
 		return l.Layout(gtx)
 	})
 	scrolling(a.th, &a.panel.list).Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 		return layout.Inset{Left: 16, Right: 16, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			g := keys.Groups
+			g := slices.Clone(keys.Groups)
+			if a.view == viewReader {
+				g[2], g[3] = g[3], g[2]
+			}
 			column := func(rows ...layout.FlexChild) layout.Widget {
 				return func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 				}
 			}
 			if gtx.Constraints.Max.X < gtx.Dp(640) {
-				return column(group(g[0]), group(g[1]), group(g[2]), group(g[3]), mouse)(gtx)
+				return column(group(g[2]), group(g[0]), group(g[1]), group(g[3]), mouse)(gtx)
 			}
 			return layout.Flex{}.Layout(gtx,
-				layout.Flexed(0.5, column(group(g[0]), group(g[1]), mouse)),
-				layout.Rigid(layout.Spacer{Width: 24}.Layout),
 				layout.Flexed(0.5, column(group(g[2]), group(g[3]))),
+				layout.Rigid(layout.Spacer{Width: 24}.Layout),
+				layout.Flexed(0.5, column(group(g[0]), group(g[1]), mouse)),
 			)
 		})
 	})
@@ -427,8 +445,8 @@ func (a *App) readingRows() []settingsRow {
 		fitChips = append(fitChips, chip{label: f.String(), active: a.pageFit() == f, do: func() { a.setFit(f) }})
 	}
 	rows := []settingsRow{
-		{"Pages", setNote(c.ReadingMode != "", ""), modeChips},
-		{"Fit", setNote(c.Fit != "", "Not for webtoons"), fitChips},
+		{"Pages", setNote(c.ReadingMode != "", "Unless you chose otherwise for a series"), modeChips},
+		{"Size of the pages", setNote(c.Fit != "", "The same goes for this, except for webtoons"), fitChips},
 		{"Blur the thumbnails of unread pages", setNote(c.BlurThumbnails != nil, ""), onOff(a.Blur, a.setBlur)},
 		{"But not the one under the pointer", setNote(c.SharpOnHover != nil, ""), onOff(a.SharpOnHover, a.setSharp)},
 	}
