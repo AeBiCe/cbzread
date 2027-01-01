@@ -215,6 +215,10 @@ func (a *App) layoutSeries(gtx layout.Context) {
 			reading = true
 			continue
 		}
+		if action == keys.Mark && !byKeys {
+			byKeys = true // First show which one it would be.
+			continue
+		}
 		if e := s.Issues[a.issues.grid.selected]; action == keys.Mark {
 			a.markLocal(!a.readState(e).finished, e)
 		} else {

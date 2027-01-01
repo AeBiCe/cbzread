@@ -62,7 +62,6 @@ type button struct {
 	active  bool        // stands for what is being shown
 	more    bool        // opens a menu
 	plain   bool        // has no background; for what matters less
-	lead    bool        // has a pin before the label
 	accent  bool        // has the accent color, but only in its text
 	action  keys.Action // what it does, if there is a key for that as well
 	click   gesture.Click
@@ -72,7 +71,6 @@ type button struct {
 	end     bool // it is at the right edge of the window
 	hovered time.Time
 	drop    int // the buttons with the highest are left out first if there is no room
-	x       int // where it is in the header
 }
 
 func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
@@ -95,13 +93,7 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		l.TextSize, l.Color = 13, colAccent
 		inset = layout.Inset{Top: 3, Bottom: 3, Left: 6, Right: 6}
 	}
-	if b.lead {
-		inset.Left += pinWidth
-	}
 	dims := inset.Layout(gtx, l.Layout)
-	if b.lead {
-		drawPin(gtx, center(image.Pt(gtx.Dp(8), gtx.Dp(12)), image.Rect(gtx.Dp(8), 0, gtx.Dp(24), dims.Size.Y)), colDim)
-	}
 	if b.more {
 		at := layout.FPt(image.Pt(dims.Size.X-gtx.Dp(4), dims.Size.Y/2))
 		dims.Size.X += gtx.Dp(moreWidth)
@@ -148,13 +140,8 @@ func (b *button) width(gtx layout.Context, th *material.Theme) int {
 	if b.more {
 		w += gtx.Dp(moreWidth)
 	}
-	if b.lead {
-		w += gtx.Dp(pinWidth)
-	}
 	return w
 }
-
-const pinWidth = unit.Dp(10) // of a button's sign for that
 
 // textDp is a length that grows with the text.
 func textDp(gtx layout.Context, v unit.Dp) int {
@@ -164,12 +151,15 @@ func textDp(gtx layout.Context, v unit.Dp) int {
 // moreWidth is the room for the sign that a button opens a menu.
 const moreWidth = unit.Dp(10)
 
-func labelWidth(gtx layout.Context, th *material.Theme, size unit.Sp, s string) int {
+func labelWidth(gtx layout.Context, th *material.Theme, size unit.Sp, s string, weight ...font.Weight) int {
 	if s == "" {
 		return 0
 	}
 	l := material.Label(th, size, s)
 	l.MaxLines = 1
+	if len(weight) > 0 {
+		l.Font.Weight = weight[0]
+	}
 	gtx.Constraints = layout.Constraints{Max: image.Pt(1e5, 1e5)}
 	macro := op.Record(gtx.Ops)
 	dims := l.Layout(gtx)
@@ -213,14 +203,19 @@ func (a *App) makeRoom(gtx layout.Context, title int, status string, left, right
 // header has a title between two groups of buttons. The status is next to the
 // right one.
 func (a *App) header(gtx layout.Context, title, status string, left, right []*button) layout.Dimensions {
+	return a.headerWith(gtx, title, status, false, left, right)
+}
+
+// headerWith can have the title in the middle of the header, or as close to that as
+// the buttons allow.
+func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, left, right []*button) layout.Dimensions {
 	return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		room := min(labelWidth(gtx, a.th, 18, title), gtx.Dp(160)) + gtx.Dp(20)
 		status, left, right := a.makeRoom(gtx, room, status, left, right)
 		var row []layout.FlexChild
-		x := gtx.Dp(12)
+		width, x := gtx.Constraints.Max.X, gtx.Dp(12)
 		for _, b := range left {
 			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				b.x = x
 				dims := layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return b.layout(gtx, a.th)
 				})
@@ -232,7 +227,15 @@ func (a *App) header(gtx layout.Context, title, status string, left, right []*bu
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				l := material.Label(a.th, 18, title)
 				l.MaxLines, l.Font.Weight = 1, font.Bold
-				return layout.Inset{Left: 4, Right: 12}.Layout(gtx, l.Layout)
+				before, after := gtx.Dp(4), gtx.Dp(12)
+				if free := gtx.Constraints.Max.X; middle {
+					w := labelWidth(gtx, a.th, 18, title, font.Bold)
+					before = max(min((width-w)/2-(x-gtx.Dp(12)), free-w-after), before)
+				}
+				defer op.Offset(image.Pt(before, 0)).Push(gtx.Ops).Pop()
+				room := gtx
+				room.Constraints = layout.Constraints{Max: image.Pt(max(gtx.Constraints.Max.X-before-after, 0), gtx.Constraints.Max.Y)}
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, l.Layout(room).Size.Y)}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.X /= 2
@@ -350,6 +353,10 @@ func drawImage(gtx layout.Context, img *pix.Image, dst image.Rectangle) {
 	}
 }
 
+// byKeys is whether the user moves around with the keyboard. Only then is it shown
+// what the keys are about. Like the colors, it is the same for the whole window.
+var byKeys bool
+
 // grid is a scrolling grid of equal cells with a keyboard selection.
 type grid struct {
 	caption  unit.Dp // room for text below each thumbnail; 0 means the default
@@ -363,6 +370,7 @@ type grid struct {
 	reveal   bool    // scroll to the selection in the next frame
 	width    unit.Dp // of a cell; 0 means that it depends on level
 	edge     int     // -1 or 1 if the user moved past the first or last row in this frame
+	always   bool    // show the selection also if the keyboard is not used
 	noFocus  bool    // the keyboard is elsewhere, so do not show the selection
 	tiles    bool    // cells have only text and are low
 	height   unit.Dp // of a cell; 0 means that it depends on the above
@@ -378,6 +386,20 @@ type grid struct {
 
 func (g *grid) sel(i int) {
 	g.selected, g.touched, g.reveal = i, true, true
+}
+
+// intoView selects the first cell on screen if the selected one is not there, as
+// after scrolling with the mouse.
+func (g *grid) intoView(n int) {
+	pos := g.list.Position
+	if row := g.selected / g.cols; pos.Count > 0 && (row < pos.First || row >= pos.First+pos.Count) {
+		first := pos.First
+		if pos.Offset > 0 && pos.Count > 1 {
+			first++ // This one is cut off.
+		}
+		g.selected = min(first*g.cols, n-1)
+	}
+	g.sel(g.selected)
 }
 
 func (g *grid) zoom(level int) {
@@ -485,6 +507,15 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 		if !ok {
 			break
 		}
+		if !byKeys && action != keys.Select {
+			byKeys = true
+			switch action {
+			case keys.Left, keys.Right, keys.Up, keys.Down:
+				// The first key only shows where the user is.
+				g.intoView(n)
+				continue
+			}
+		}
 		to := g.selected
 		switch action {
 		case keys.Left:
@@ -570,7 +601,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 			cgtx := gtx
 			cgtx.Constraints = layout.Exact(size)
 			cell(cgtx, i)
-			if i == g.selected && !g.noFocus {
+			if i == g.selected && !g.noFocus && (byKeys || g.always) {
 				// Half of the line is outside the area.
 				paint.FillShape(gtx.Ops, colAccent, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(4))}.Op())
 			}
@@ -606,6 +637,7 @@ func (g *grid) released(gtx layout.Context) int {
 		case pointer.Press:
 			if e.Source == pointer.Touch || e.Buttons == pointer.ButtonPrimary {
 				g.pressAt = e.Position
+				byKeys = false
 			}
 		case pointer.Release:
 			moved, slop := e.Position.Sub(g.pressAt), float32(gtx.Dp(24))

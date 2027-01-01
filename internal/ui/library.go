@@ -102,6 +102,7 @@ func (a *App) searchKeys(gtx layout.Context) (typing, open bool) {
 		// Continue in the grid.
 		gtx.Execute(key.FocusCmd{})
 		open = open || name != key.NameDownArrow
+		byKeys = byKeys || name == key.NameDownArrow
 	}
 	typing = gtx.Focused(&a.search)
 	if !typing {

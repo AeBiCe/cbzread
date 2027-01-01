@@ -45,7 +45,8 @@ func (b *button) showTip(gtx layout.Context, th *material.Theme, size image.Poin
 	if b.tip != "" {
 		text = b.tip
 	}
-	if k := firstKey(b.action); text == "" || (k == "" && b.tip == "") || !b.click.Hovered() || b.click.Pressed() {
+	// Below a panel or a menu, the button no longer hears that the pointer left.
+	if k := firstKey(b.action); !gtx.Enabled() || text == "" || (k == "" && b.tip == "") || !b.click.Hovered() || b.click.Pressed() {
 		b.hovered = time.Time{}
 		return
 	}

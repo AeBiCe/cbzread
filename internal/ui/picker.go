@@ -272,6 +272,7 @@ func (p *Picker) keys(gtx layout.Context) (typing bool) {
 			p.filter.SetText("")
 			p.search()
 		case name == key.NameDownArrow:
+			byKeys = true
 		case p.typedPath() == "":
 			p.enter(p.grid.selected)
 		default:

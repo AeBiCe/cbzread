@@ -271,7 +271,7 @@ func TestNarrow(t *testing.T) {
 		d.settle()
 		d.shot(fmt.Sprint("narrow-", w))
 		for what, b := range map[string]*button{"menu": &d.a.menu, "first": &d.a.local} {
-			if what == "first" && w < 700 {
+			if what == "first" && w < 480 {
 				b = &d.a.tabList
 			}
 			d.tap(b)
@@ -282,7 +282,7 @@ func TestNarrow(t *testing.T) {
 			}
 		}
 	}
-	d.size = image.Pt(480, 700)
+	d.size = image.Pt(360, 700)
 	d.settle()
 	d.tap(&d.a.tabList)
 	d.chooseItem("Kavita")

@@ -118,7 +118,7 @@ type reader struct {
 }
 
 func newReader() reader {
-	return reader{showBar: true, zoom: 1, strip: layout.List{Axis: layout.Vertical}, pane: grid{caption: 32}}
+	return reader{showBar: true, zoom: 1, strip: layout.List{Axis: layout.Vertical}, pane: grid{caption: 32, always: true}}
 }
 
 func (r *reader) stop() {
@@ -301,19 +301,17 @@ func (r *reader) setTop(height int) {
 func (a *App) layoutTools(gtx layout.Context) (int, func()) {
 	r, b := &a.reader, a.book
 	macro := op.Record(gtx.Ops)
-	a.mode.label = r.mode.String()
 	a.thumbs.active = r.showPane
 	gtx.Constraints.Min.Y = 0
 	status := ""
 	if r.zoom != 1 {
 		status = fmt.Sprintf("%.0f%%", r.zoom*100)
 	}
-	left := []*button{&a.back, &a.mode}
+	left := []*button{&a.back, &a.thumbs}
 	if r.mode == twoPages {
 		a.shift.active = r.shifted
 		left = append(left, &a.shift)
 	}
-	left = append(left, &a.thumbs)
 	var right []*button
 	if b.shelf.beside(-1) >= 0 {
 		right = append(right, &a.previous)
@@ -321,7 +319,7 @@ func (a *App) layoutTools(gtx layout.Context) (int, func()) {
 	if b.shelf.beside(1) >= 0 {
 		right = append(right, &a.next)
 	}
-	dims := a.header(gtx, b.Info().Name(), status, left, append(right, &a.full, &a.menu))
+	dims := a.headerWith(gtx, b.Info().Name(), status, true, left, append(right, &a.full, &a.menu))
 	call := macro.Stop()
 	top := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &r.topTag) // Keep clicks from reaching the page.
@@ -335,12 +333,6 @@ func (a *App) layoutTools(gtx layout.Context) (int, func()) {
 			return on
 		}
 		switch {
-		case clicked(&a.mode):
-			left := 0
-			if r.showPane {
-				left = min(gtx.Dp(paneWidth), (gtx.Constraints.Max.X+gtx.Dp(paneWidth))/2)
-			}
-			a.openMenu(left+a.mode.x, a.viewMenu)
 		case clicked(&a.shift):
 			a.shiftPairs()
 		case clicked(&a.thumbs):

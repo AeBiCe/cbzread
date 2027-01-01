@@ -85,6 +85,7 @@ func newDriverWith(t *testing.T, change func(Host) Host, roots ...string) *drive
 	if err != nil {
 		t.Fatal(err)
 	}
+	byKeys = true // Else the first key only shows the selection.
 	d := &driver{t: t, size: image.Pt(1100, 800), now: time.Now()}
 	d.a = New(roots, store, change(Host{
 		Invalidate: func() {}, SetTitle: func(string) {},
@@ -915,7 +916,7 @@ func TestModeIsKeptPerSeries(t *testing.T) {
 	// It can be used for all, and that undone.
 	d.press("2", "W")
 	d.shot("view-menu-before")
-	d.tap(&d.a.mode)
+	d.tap(&d.a.menu)
 	d.shot("view-menu")
 	d.chooseItem("Use this for all")
 	if v := d.a.progress.View(); len(v.Series) != 0 || v.ReadingMode != "two-pages" || v.Fit != "width" {

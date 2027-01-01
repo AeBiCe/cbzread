@@ -227,7 +227,7 @@ func (a *App) addPin(p settings.Pin) {
 	}
 	for _, s := range a.servers {
 		if s.Name == p.Server && !s.pinned() {
-			a.servers = append(a.servers, &server{connection: s.connection, pin: p, tab: button{label: p.Title, lead: true}})
+			a.servers = append(a.servers, &server{connection: s.connection, pin: p, tab: button{label: p.Title}})
 			return
 		}
 	}
@@ -884,6 +884,10 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 		}
 		if action == keys.MarkAll {
 			marking = next >= 0
+			continue
+		}
+		if !byKeys {
+			byKeys = true // First show which one it would be.
 			continue
 		}
 		if i := f.detail.grid.selected; i < len(f.entries) {

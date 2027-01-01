@@ -158,7 +158,6 @@ type App struct {
 	place     place
 	backTo    button
 	back      button
-	mode      button
 	window    bool // tag for the mouse buttons that work everywhere
 	thumbs    button
 	shift     button
@@ -177,11 +176,11 @@ func New(roots []string, store *progress.Store, host Host) *App {
 	a := &App{
 		host: host, th: th, progress: store, scanning: true,
 		back: button{label: "Back", action: keys.Back}, thumbs: button{label: "Thumbnails", action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
-		mode: button{more: true, tip: "How to show the pages", drop: 1}, full: button{icon: fourCorners, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
+		full: button{icon: fourCorners, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
 		previous: button{label: "Previous issue", action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
 		open:     button{icon: drawFolder, tip: "Open a comic or folder", action: keys.Open, drop: 4},
-		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: bars, tip: "Menu", action: keys.Menu},
+		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: bars, action: keys.Menu},
 		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, tip: "Look for changes", action: keys.Refresh, drop: 5},
 		resume: grid{tiles: true}, lib: newLibrary(),
 	}

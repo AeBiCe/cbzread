@@ -66,22 +66,29 @@ func drawCross(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
 	line(gtx, c, w, f32.Pt(a.X, b.Y), f32.Pt(b.X, a.Y))
 }
 
-// arrowRound is the sign for loading something again.
+// arrowRound is the sign for loading something again: most of a circle, which ends
+// in an arrowhead at the top right.
 func arrowRound(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
-	mid, radius := layout.FPt(r.Min.Add(r.Max)).Mul(0.5), float32(r.Dx())*0.42
-	at := func(angle float64, length float32) f32.Point {
-		return f32.Pt(float32(math.Cos(angle)), float32(math.Sin(angle))).Mul(length)
-	}
-	const from, to = -0.5, 4.6
+	mid, size := layout.FPt(r.Min.Add(r.Max)).Mul(0.5), float32(r.Dx())
+	radius := size * 0.4
+	// Clockwise from the right, which is how angles go if y points down.
+	const from, to = 0.25, 1.75 * math.Pi
 	var points []f32.Point
-	for i := range 25 {
-		points = append(points, mid.Add(at(from+(to-from)*float64(i)/24, radius)))
+	for i := range 33 {
+		sin, cos := math.Sincos(from + (to-from)*float64(i)/32)
+		points = append(points, mid.Add(f32.Pt(float32(cos), float32(sin)).Mul(radius)))
 	}
-	w := float32(gtx.Dp(2)) * 0.9
-	line(gtx, c, w, points...)
-	// The ends of the arrowhead point back from where the circle goes.
-	tip, back := points[24], to-math.Pi/2+0.2
-	line(gtx, c, w, tip.Add(at(back-0.75, radius*0.8)), tip, tip.Add(at(back+0.75, radius*0.8)))
+	line(gtx, c, float32(gtx.Dp(2))*0.9, points...)
+	// The head fills the corner that the circle leaves.
+	corner := mid.Add(f32.Pt(radius*1.1, -radius*1.1))
+	side := size * 0.42
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	p.MoveTo(corner)
+	p.LineTo(corner.Add(f32.Pt(0, side)))
+	p.LineTo(corner.Add(f32.Pt(-side, side)))
+	p.Close()
+	paint.FillShape(gtx.Ops, c, clip.Outline{Path: p.End()}.Op())
 }
 
 // fourCorners is the sign for full screen.
@@ -94,14 +101,6 @@ func fourCorners(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
 			line(gtx, c, w, at.Sub(f32.Pt(x*arm, 0)), at, at.Sub(f32.Pt(0, y*arm)))
 		}
 	}
-}
-
-// drawPin is the sign for a page that the user pinned.
-func drawPin(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
-	mid, w := (r.Min.X+r.Max.X)/2, gtx.Dp(1)
-	head := image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+r.Dx())
-	fillShape(gtx, clip.Ellipse(head).Op(gtx.Ops), c)
-	fillRect(gtx, image.Rect(mid-w, head.Max.Y, mid+w, r.Max.Y), c)
 }
 
 // drawFolder is the sign for opening a comic or a folder.

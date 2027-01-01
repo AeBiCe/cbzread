@@ -547,6 +547,11 @@ func (a *App) keyRows() []settingsRow {
 
 func (a *App) moveInSettings(action keys.Action) {
 	p, rows := &a.panel, a.settingsRows()
+	if !byKeys {
+		// The first key only shows where the user is.
+		byKeys, p.reveal = true, true
+		return
+	}
 	move := func(by int) { p.row = min(max(p.row+by, 0), len(rows)-1) }
 	switch action {
 	case keys.Up:
@@ -623,7 +628,7 @@ func (a *App) layoutSettings(gtx layout.Context) {
 			hover = new(gesture.Hover)
 			p.hovers[i] = hover
 		}
-		on := hover.Update(gtx.Source) || i == p.row
+		on := hover.Update(gtx.Source) || (byKeys && i == p.row)
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: 16, Right: 16, Top: 5, Bottom: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return a.layoutSettingsRow(gtx, i, rows[i], on, &do)
@@ -697,7 +702,7 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, d
 			p.clicks[id] = click
 		}
 		if clicks(gtx, click) {
-			p.row, p.col = row, i
+			p.row, p.col, byKeys = row, i, false
 			if c.do != nil {
 				*do = c.do
 			}
@@ -710,7 +715,7 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, d
 				p.clicks[id] = cross
 			}
 			if clicks(gtx, cross) {
-				p.row, p.col, *do = row, i, c.remove
+				p.row, p.col, byKeys, *do = row, i, false, c.remove
 			}
 		}
 		macro := op.Record(gtx.Ops)
@@ -739,7 +744,7 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, d
 			bg = colHover
 		}
 		fillShape(gtx, shape.Op(gtx.Ops), bg)
-		if row == p.row && i == p.col {
+		if byKeys && row == p.row && i == p.col {
 			paint.FillShape(gtx.Ops, colText, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(2))}.Op())
 		}
 		area := shape.Push(gtx.Ops)

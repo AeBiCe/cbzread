@@ -1,8 +1,12 @@
 # Keys
 
-`H` shows these too, and so does a button when the pointer rests on it. `F10`, or the
-☰ button, has a menu of everything that the page can do. All of them can be changed in the settings, or with `"keys"`
-in the [config file](settings.md), where the first column is the name. `Esc` always goes back.
+`H` shows these too, and so do most buttons when the pointer rests on them. `F10`, or the
+☰ button, has a menu of everything that the page can do, such as how pages are shown. All
+keys can be changed in the settings, or with `"keys"` in the [config file](settings.md),
+where the first column is the name. `Esc` always goes back.
+
+Nothing is highlighted until you move with the keys. The first one only shows where you
+are, and a click hides it again.
 
 | Action | Keys | What it does |
 | --- | --- | --- |
