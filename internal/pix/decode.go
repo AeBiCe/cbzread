@@ -22,6 +22,13 @@ const (
 	maxSide   = 200_000
 	// maxWidth is a texture width that every GPU can handle.
 	maxWidth = 8192
+	// maxBytes is how much memory the images being decoded may take together. It
+	// is enough for the largest image of 4 bytes per pixel, but not for one of 8.
+	maxBytes = 384 << 20
+	// maxScans and maxScanned limit how often a JPEG can go over its pixels. All
+	// programs make about 10 scans, and an empty one takes hardly any space.
+	maxScans   = 100
+	maxScanned = 800_000_000
 )
 
 var errTooBig = errors.New("image dimensions exceed the limit")
@@ -39,9 +46,68 @@ func Size(data []byte) (image.Point, error) {
 	return image.Pt(c.Width, c.Height), nil
 }
 
+// cost is about how much memory it takes to decode an image of a size, which must
+// be from Size. It is an error if that, or the time, would be too much.
+func cost(data []byte, size image.Point) (int, error) {
+	c, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, err
+	}
+	pixels, each := size.X*size.Y, 4
+	gray := c.ColorModel == color.GrayModel
+	switch format {
+	case "gif":
+		each = 1
+	case "webp":
+		if each = 8; c.ColorModel == color.YCbCrModel && !bytes.Contains(data, []byte("VP8L")) {
+			each = 2
+		}
+	case "png":
+		_, paletted := c.ColorModel.(color.Palette)
+		switch {
+		case c.ColorModel == color.RGBA64Model || c.ColorModel == color.NRGBA64Model:
+			each = 8
+		case bytes.Contains(data, []byte("tRNS")) && !paletted: // It gets transparency.
+			if each = 4; c.ColorModel == color.Gray16Model {
+				each = 8
+			}
+		case c.ColorModel == color.Gray16Model:
+			each = 2
+		case gray || paletted:
+			each = 1
+		}
+		if len(data) > 28 && data[28] != 0 { // Interlaced, in parts that are put together.
+			each *= 2
+		}
+	case "jpeg":
+		// Counting these bytes anywhere may find too many, but never too few.
+		n := bytes.Count(data, []byte{0xff, 0xda})
+		if n > maxScans || n*pixels > maxScanned {
+			return 0, errTooBig
+		}
+		channels := 3
+		switch {
+		case gray:
+			channels = 1
+		case c.ColorModel == color.CMYKModel:
+			channels = 4
+		}
+		if each = channels; c.ColorModel != color.YCbCrModel && !gray {
+			each += 4 // It is converted.
+		}
+		if bytes.Contains(data, []byte{0xff, 0xc2}) { // Progressive, which keeps all coefficients.
+			each += 4 * channels
+		}
+	}
+	if pixels*each > maxBytes {
+		return 0, errTooBig
+	}
+	return pixels * each, nil
+}
+
 // decode decodes an image and scales it down to fit in box. Enlarging is left to
-// the GPU, which saves memory. The caller must have checked the dimensions with
-// Size.
+// the GPU, which saves memory. The caller must have checked it with Size and
+// cost.
 func decode(data []byte, box image.Point) (img *image.RGBA, err error) {
 	// A bug in a decoder should cost one page, not the whole program.
 	defer func() {
@@ -53,13 +119,7 @@ func decode(data []byte, box image.Point) (img *image.RGBA, err error) {
 	if err != nil {
 		return nil, err
 	}
-	size := src.Bounds().Size()
-	if fit := Fit(size, box); fit.X < size.X || fit.Y < size.Y {
-		size = fit
-	}
-	if size.X > maxWidth {
-		size = Fit(size, image.Pt(maxWidth, 0))
-	}
+	size := result(src.Bounds().Size(), box)
 	if size.X <= 0 || size.Y <= 0 {
 		return nil, errors.New("empty image")
 	}
@@ -68,13 +128,24 @@ func decode(data []byte, box image.Point) (img *image.RGBA, err error) {
 	}
 	dst := image.NewRGBA(image.Rectangle{Max: size})
 	// Transparent pages are drawn on white paper.
-	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	if size == src.Bounds().Size() {
+		draw.Draw(dst, dst.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 		draw.Draw(dst, dst.Bounds(), src, src.Bounds().Min, draw.Over)
 	} else {
-		draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+		scale(dst, src)
 	}
 	return dst, nil
+}
+
+// result is the size that an image gets for a box.
+func result(size, box image.Point) image.Point {
+	if fit := Fit(size, box); fit.X < size.X || fit.Y < size.Y {
+		size = fit
+	}
+	if size.X > maxWidth {
+		size = Fit(size, image.Pt(maxWidth, 0))
+	}
+	return size
 }
 
 // Fit scales size, up or down, to the largest that fits in box while keeping

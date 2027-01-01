@@ -75,14 +75,14 @@ type Cache struct {
 	limit  int
 
 	mu      sync.Mutex
-	changed *sync.Cond // broadcast when queue, pixels or ctx changes
+	changed *sync.Cond // broadcast when queue, memory or ctx changes
 	frame   uint64
 	entries map[Key]*entry
 	bytes   int
 	queue   []*request // most urgent first
 	queued  map[Key]*request
 	busy    map[Key]bool
-	pixels  int // being decoded right now
+	memory  int // for decoding right now
 }
 
 // NewCache returns a cache holding about limit bytes. It calls notify, from
@@ -244,7 +244,12 @@ func (c *Cache) Decode(ctx context.Context, fetch Fetch, box image.Point) (*imag
 	if err != nil {
 		return nil, err
 	}
-	n := size.X * size.Y
+	n, err := cost(data, size)
+	if err != nil {
+		return nil, err
+	}
+	to := result(size, box)
+	n += 4 * to.X * to.Y
 	if err := c.acquire(n); err != nil {
 		return nil, err
 	}
@@ -268,25 +273,25 @@ func (c *Cache) load(r *request) (*Image, error) {
 	return img, nil
 }
 
-// acquire limits how many pixels are decoded at once, so that a comic full of
-// huge images cannot exhaust memory. A single image is always let through.
+// acquire limits how much memory decoding takes at once, so that a comic full of
+// huge images cannot exhaust it.
 func (c *Cache) acquire(n int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for c.pixels > 0 && c.pixels+n > maxPixels && c.ctx.Err() == nil {
+	for c.memory > 0 && c.memory+n > maxBytes && c.ctx.Err() == nil {
 		c.changed.Wait()
 	}
 	if err := c.ctx.Err(); err != nil {
 		return err
 	}
-	c.pixels += n
+	c.memory += n
 	return nil
 }
 
 func (c *Cache) release(n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.pixels -= n
+	c.memory -= n
 	c.changed.Broadcast()
 }
 
