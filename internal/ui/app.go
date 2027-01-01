@@ -110,6 +110,10 @@ type App struct {
 	pending   atomic.Int32 // background work of async
 
 	roots []string
+	// only is whether the program was started to read one comic. There is no way
+	// back to a library from that.
+	only bool
+	exit button
 
 	mu       sync.Mutex // guards inbox, found, version and scanning
 	inbox    []func()
@@ -175,7 +179,7 @@ func New(roots []string, store *progress.Store, host Host) *App {
 	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
 	a := &App{
 		host: host, th: th, progress: store, scanning: true,
-		back: button{label: "Back", action: keys.Back}, thumbs: button{label: "Thumbnails", action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
+		back: button{label: "Back", action: keys.Back}, exit: button{label: "Exit", action: keys.Back}, thumbs: button{label: "Thumbnails", action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
 		full: button{icon: fourCorners, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
 		previous: button{label: "Previous issue", action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
@@ -314,6 +318,7 @@ func (a *App) Layout(gtx layout.Context) {
 			a.openSeries(0)
 			if a.view == viewComic && len(a.roots) == 1 && isFile(a.roots[0]) {
 				a.readOn()
+				a.only = true
 			}
 		}
 	}
@@ -378,7 +383,7 @@ func (a *App) mouseBack(gtx layout.Context) {
 				a.closeMenu()
 			} else if a.panel.kind != noPanel {
 				a.closePanel()
-			} else if !a.atTop() {
+			} else if !a.atStart() {
 				a.goBack()
 			}
 		}
@@ -399,7 +404,7 @@ func (a *App) globalKeys(gtx layout.Context) {
 		if _, _, ok := pressed(gtx, key.Filter{Name: key.NameEscape}); !ok {
 			break
 		}
-		if a.atTop() || typing {
+		if a.atStart() || typing {
 			gtx.Execute(key.FocusCmd{})
 			a.clearSearch()
 			continue
@@ -427,7 +432,7 @@ func (a *App) globalKeys(gtx layout.Context) {
 			a.openMenu(-1, a.mainMenu)
 			a.popup.move(a.mainMenu(), 1)
 		case keys.Back:
-			if a.atTop() {
+			if a.atStart() {
 				// Backspace is easily pressed once too often.
 				if a.in.last.Name != key.NameDeleteBackward {
 					a.host.Quit()

@@ -190,8 +190,8 @@ func (a *App) layoutMenu(gtx layout.Context) {
 	}
 }
 
-// mainMenu has everything that can be done on the page, also what has no button
-// or no room for one.
+// mainMenu has what can be done on the page, apart from what there is a button for
+// on screen.
 func (a *App) mainMenu() []menuItem {
 	var all []menuItem
 	add := func(on bool, label string, action keys.Action, do func()) {
@@ -199,12 +199,12 @@ func (a *App) mainMenu() []menuItem {
 			all = append(all, menuItem{label: label, action: action, do: do})
 		}
 	}
-	// press does what the page does if its button is clicked.
-	press := func(b *button) func() { return func() { b.clicked = true } }
+	// A button can be missing because the window is narrow or the bars are hidden.
+	missing := func(b *button) bool { return !b.seen.Equal(a.now) }
 	switch a.view {
 	case viewLibrary:
-		add(true, "Look for changes", keys.Refresh, press(&a.refreshing))
-		add(a.host.Choose != nil, "Open…", keys.Open, a.pickFile)
+		add(missing(&a.refreshing), "Look for changes", keys.Refresh, func() { a.refreshing.clicked = true })
+		add(a.host.Choose != nil && missing(&a.open), "Open…", keys.Open, a.pickFile)
 		add(a.lib.Keep, "Add this folder to the library", "", a.keepShown)
 		if len(a.library) > 1 {
 			all = append(all, menuItem{label: "Order of the series"})
@@ -217,45 +217,41 @@ func (a *App) mainMenu() []menuItem {
 	case viewServer:
 		s := a.servers[a.source]
 		if len(s.folders) == 0 {
-			add(true, "Connect again", keys.Refresh, func() { a.reload(s, nil) })
+			add(missing(&a.refreshing), "Connect again", keys.Refresh, func() { a.reload(s, nil) })
 		}
 		if n := len(s.folders); n > 0 {
 			f := s.folders[n-1]
-			add(true, "Load again", keys.Refresh, func() { a.reload(s, f) })
+			add(missing(&a.refreshing), "Load again", keys.Refresh, func() { a.reload(s, f) })
 			pin := "Pin as a tab"
 			if a.isPinned(s, f) {
 				pin = "Unpin"
 			}
-			add(f.page != "", pin, keys.Pin, func() { a.togglePin(s, f) })
-			_, _, read := nextUnread(len(f.entries), f.state)
-			add(f.loaded && f.comics, a.markAll.label, keys.MarkAll, func() { a.markFolder(s, f, read != len(f.entries)) })
+			add(f.page != "" && missing(&a.pin), pin, keys.Pin, func() { a.togglePin(s, f) })
 		}
-	case viewSeries:
-		add(true, a.markAll.label, keys.MarkAll, press(&a.markAll))
 	case viewComic:
-		add(true, a.mark.label, keys.Mark, press(&a.mark))
 		blur := "Blur unread pages"
 		if a.Blur {
 			blur = "Do not blur unread pages"
 		}
 		add(true, blur, keys.Blur, func() { a.setBlur(!a.Blur) })
 	case viewReader:
-		// These have buttons, unless there is no room for them.
-		add(a.next.dropped && a.book.shelf.beside(1) >= 0, "Next issue", keys.NextIssue, func() { a.readBeside(1) })
-		add(a.previous.dropped && a.book.shelf.beside(-1) >= 0, "Previous issue", keys.PreviousIssue, func() { a.readBeside(-1) })
-		if a.thumbs.dropped {
+		add(missing(&a.next) && a.book.shelf.beside(1) >= 0, "Next issue", keys.NextIssue, func() { a.readBeside(1) })
+		add(missing(&a.previous) && a.book.shelf.beside(-1) >= 0, "Previous issue", keys.PreviousIssue, func() { a.readBeside(-1) })
+		if missing(&a.thumbs) {
 			all = append(all, menuItem{label: "Thumbnails", action: keys.Thumbnails, active: a.reader.showPane, do: a.reader.togglePane})
 		}
+		add(missing(&a.full), "Full screen", keys.Fullscreen, a.host.ToggleFullscreen)
 		all = append(all, a.viewMenu()...)
 	}
-	all = append(all, menuItem{label: "cbzread"})
-	if a.view != viewProblems && len(a.problems) > 0 {
-		add(true, count(len(a.problems), "problem"), keys.Problems, a.showProblems)
+	if a.view == viewLibrary || a.view == viewServer {
+		add(len(a.problems) > 0 && missing(&a.problemsTab), count(len(a.problems), "problem"), keys.Problems, a.showProblems)
 	}
-	add(true, "Full screen", keys.Fullscreen, a.host.ToggleFullscreen)
+	if len(all) > 0 {
+		all = append(all, menuItem{label: "cbzread"})
+	}
 	add(true, "Keys", keys.Help, func() { a.openPanel(helpPanel) })
 	add(true, "Settings", keys.Settings, func() { a.openPanel(settingsPanel) })
-	add(true, "Quit", keys.Quit, a.host.Quit)
+	add(missing(&a.exit), "Quit", keys.Quit, a.host.Quit)
 	return all
 }
 
@@ -267,7 +263,7 @@ func (a *App) viewMenu() []menuItem {
 		m := mode(m)
 		all = append(all, menuItem{label: m.String(), action: action, active: r.mode == m, do: func() { a.setBookMode(m) }})
 	}
-	if r.mode == twoPages {
+	if r.mode == twoPages && !a.shift.seen.Equal(a.now) {
 		all = append(all, menuItem{label: "Shift pairs", action: keys.ShiftPairs, active: r.shifted, do: a.shiftPairs})
 	}
 	all = append(all, menuItem{label: "Size, for this series"})

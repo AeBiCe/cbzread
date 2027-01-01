@@ -276,7 +276,14 @@ func TestNarrow(t *testing.T) {
 			}
 			d.tap(b)
 			if what == "menu" {
-				d.chooseItem("Look for changes")
+				labels := ""
+				for _, it := range d.a.popup.items() {
+					labels += it.label + ","
+				}
+				if got := strings.Contains(labels, "Look for changes"); got != (w <= 700) {
+					t.Errorf("%d wide, the menu has %s", w, labels)
+				}
+				d.press(key.NameEscape)
 			} else {
 				d.press(key.NameEscape)
 			}

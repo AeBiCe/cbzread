@@ -53,6 +53,9 @@ func (a *App) layoutEnd(gtx layout.Context) {
 	if a.from == viewLibrary {
 		a.leave.label = "Back to the library"
 	}
+	if a.only {
+		a.leave.label = "Exit"
+	}
 	view := gtx.Constraints.Max
 	cgtx := gtx
 	cgtx.Constraints = layout.Constraints{Max: image.Pt(max(min(view.X-gtx.Dp(32), gtx.Dp(420)), 1), view.Y)}
@@ -91,6 +94,8 @@ func (a *App) layoutEnd(gtx layout.Context) {
 	switch {
 	case next >= 0 && a.nextIssue.clicked:
 		a.readBeside(1)
+	case a.leave.clicked && a.only:
+		a.host.Quit()
 	case a.leave.clicked:
 		// This closes the comic, so not while it is being drawn.
 		a.post(func() {

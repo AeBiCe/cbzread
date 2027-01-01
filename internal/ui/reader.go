@@ -59,14 +59,16 @@ func (f fit) box(view image.Point) image.Point {
 type column int
 
 const (
-	columnNormal column = iota // comfortable to read, also in a wide window
-	columnPage                 // all of a page is visible
+	// For webtoons whose pages are many times higher than wide. Those would be
+	// slivers if they had to fit the window, and too large at its full width.
+	columnNormal column = iota
+	columnPage          // all of a page is visible
 	columnWidth
 	columns
 )
 
 func (c column) String() string {
-	return [...]string{"Narrow column", "Fit page", "Fit width"}[c]
+	return [...]string{"Long strip", "Fit page", "Fit width"}[c]
 }
 
 const (
@@ -287,6 +289,9 @@ func (a *App) layoutTools(gtx layout.Context) {
 		status = fmt.Sprintf("%.0f%%", r.zoom*100)
 	}
 	left := []*button{&a.back, &a.thumbs}
+	if a.only {
+		left[0] = &a.exit
+	}
 	if r.mode == twoPages {
 		a.shift.active = r.shifted
 		left = append(left, &a.shift)
@@ -320,6 +325,8 @@ func (a *App) layoutTools(gtx layout.Context) {
 		a.host.ToggleFullscreen()
 	case clicked(&a.back):
 		a.goBack()
+	case clicked(&a.exit):
+		a.host.Quit()
 	case clicked(&a.previous):
 		a.readBeside(-1)
 	case clicked(&a.next):

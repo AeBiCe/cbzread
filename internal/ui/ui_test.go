@@ -591,8 +591,22 @@ func TestOpenFile(t *testing.T) {
 	d.want("a file", viewReader, 0)
 	d.press(key.NameRightArrow, key.NameRightArrow)
 	d.want("two pages on", viewReader, 2)
+	d.press(key.NameEscape, key.NameDeleteBackward)
+	if d.want("no way back", viewReader, 2); d.quit != 0 {
+		t.Error("it is too easy to quit")
+	}
 	d.press("Q")
-	d.want("back", viewComic, 0)
+	if d.want("q", viewReader, 2); d.quit != 1 {
+		t.Errorf("q quit %d times", d.quit)
+	}
+	d.a.reader.showBar = true
+	d.settle()
+	d.shot("only")
+	d.tap(&d.a.exit)
+	if d.quit != 2 {
+		t.Error("Exit did not quit")
+	}
+	d.a.Close() // As the window does; it keeps the place.
 
 	open := func(root string) *driver {
 		again := newDriver(t, root)
@@ -602,7 +616,14 @@ func TestOpenFile(t *testing.T) {
 		again.settle()
 		return again
 	}
-	open(p).want("continues", viewReader, 2)
+	again := open(p)
+	again.want("continues", viewReader, 2)
+	again.press(key.NameEnd)
+	again.press(key.NameRightArrow)
+	again.tap(&again.a.leave)
+	if again.want("the end", viewReader, 5); d.quit != 3 {
+		t.Error("Exit at the end did not quit")
+	}
 	open(dir).want("a folder with one comic", viewComic, 0)
 
 	broken := filepath.Join(dir, "b.cbz")
@@ -1035,18 +1056,14 @@ func TestMenu(t *testing.T) {
 	d.tap(&d.a.menu)
 	d.shot("menu-reader")
 	for _, it := range d.a.popup.items() {
-		if it.label == "Next issue" || it.label == "Thumbnails" {
+		switch it.label {
+		case "Next issue", "Thumbnails", "Full screen", "1 problem":
 			t.Errorf("%q is in the menu, and has a button", it.label)
 		}
 	}
 	d.chooseItem("Two pages")
 	if d.a.reader.mode != twoPages {
 		t.Error("not two pages")
-	}
-	d.press(key.NameF10)
-	d.chooseItem("Full screen")
-	if d.full != 1 {
-		t.Error("not full screen")
 	}
 	// All buttons stay reachable in a narrow window.
 	d.size = image.Pt(360, 500)

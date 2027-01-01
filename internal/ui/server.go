@@ -311,6 +311,11 @@ func (a *App) atTop() bool {
 	return !a.resumeAll && (a.view == viewLibrary || (a.view == viewServer && len(a.servers[a.source].folders) <= 1))
 }
 
+// atStart is the same, also for a comic that is all there is to see.
+func (a *App) atStart() bool {
+	return a.atTop() || (a.only && a.view == viewReader && !a.reader.guide.on)
+}
+
 // async runs work in the background, and then what it returns between frames.
 func (a *App) async(work func() func()) {
 	a.pending.Add(1)

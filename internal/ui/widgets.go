@@ -70,12 +70,12 @@ type button struct {
 	tip     string
 	end     bool // it is at the right edge of the window
 	hovered time.Time
-	drop    int  // the buttons with the highest are left out first if there is no room
-	dropped bool // it was left out
+	drop    int       // the buttons with the highest are left out first if there is no room
+	seen    time.Time // the last frame that it was in
 }
 
 func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
-	b.clicked = clicks(gtx, &b.click)
+	b.clicked, b.seen = clicks(gtx, &b.click), gtx.Now
 	gtx.Constraints.Min = image.Point{}
 	macro := op.Record(gtx.Ops)
 	l := material.Label(th, 14, b.label)
@@ -118,9 +118,7 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		bg = colAccent
 	case b.plain && !b.click.Hovered():
 		bg = color.NRGBA{}
-	case b.active:
-		bg = colActive
-	case b.click.Hovered():
+	case b.click.Hovered() || b.active:
 		bg = colHover
 	}
 	paint.Fill(gtx.Ops, bg)
@@ -178,9 +176,6 @@ func (a *App) makeRoom(gtx layout.Context, title int, status string, left, right
 		}
 		return w
 	}
-	for _, b := range slices.Concat(left, right) {
-		b.dropped = false
-	}
 	if total() > gtx.Constraints.Max.X {
 		status = ""
 	}
@@ -194,7 +189,7 @@ func (a *App) makeRoom(gtx layout.Context, title int, status string, left, right
 		}
 		gone := func(b *button) bool {
 			if b.drop == worst {
-				b.clicked, b.dropped = false, true
+				b.clicked = false
 			}
 			return b.drop == worst
 		}
