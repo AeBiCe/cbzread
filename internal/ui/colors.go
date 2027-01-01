@@ -34,12 +34,19 @@ var (
 var (
 	colBg, colPanel, colHover, colTitle, colText, colDim color.NRGBA
 	colAccent, colAccentHover, colOnAccent, colSelection color.NRGBA
+	colActive                                            color.NRGBA // a button for what is being shown
 )
 
 func (c colors) use(th *material.Theme) {
 	colBg, colPanel, colHover, colTitle, colText, colDim = c.bg, c.panel, c.hover, c.title, c.text, c.dim
 	colAccent, colAccentHover, colOnAccent, colSelection = c.accent, c.accentHover, c.onAccent, c.accent
 	colSelection.A = 0x60
+	// The text on it must stay readable.
+	for part := 0.35; part > 0; part -= 0.05 {
+		if colActive = mix(c.panel, c.accent, part); contrast(c.text, colActive) >= 4.5 {
+			break
+		}
+	}
 	th.Palette = material.Palette{Bg: c.bg, Fg: c.text, ContrastBg: c.accent, ContrastFg: c.onAccent}
 }
 

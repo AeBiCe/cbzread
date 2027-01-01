@@ -1,7 +1,7 @@
 # Keys
 
 `H` shows these too, and so do most buttons when the pointer rests on them. `F10`, or the
-☰ button, has a menu of everything that the page can do, such as how pages are shown. All
+☰ button, has a menu of what else the page can do, such as how pages are shown. All
 keys can be changed in the settings, or with `"keys"` in the [config file](settings.md),
 where the first column is the name. `Esc` always goes back.
 
@@ -50,7 +50,7 @@ are, and a click hides it again.
 | `webtoon` | `3` | Webtoon |
 | `next_mode` | `m` | Next way to show pages |
 | `shift_pairs` | `s` | Shift the pairs of pages |
-| `fit` | `w` | Fit the page, its width or height; for webtoons, the page, the width or a narrow column |
+| `fit` | `w` | Fit the page or its width; for webtoons, also a narrow column |
 | `next_issue` | `n` | Next issue |
 | `previous_issue` | `N` | Previous issue |
 | `thumbnails` | `t` `F9` | Thumbnails beside the page |

@@ -983,31 +983,29 @@ func TestEndCard(t *testing.T) {
 	}
 }
 
-func TestBarsDoNotCoverThePage(t *testing.T) {
+func TestBarsAreOnTop(t *testing.T) {
 	d := openReader(t)
 	r := &d.a.reader
-	if r.top < 40 || !r.showBar {
-		t.Fatalf("top %d", r.top)
+	if !r.showBar {
+		t.Fatal("no bars")
 	}
-	area := func() image.Rectangle { return r.guide.areas[0].rect }
-	if got := area(); got.Min.Y != 0 || got.Dy() > 800-r.top-44 {
-		t.Errorf("the page takes %v below %d", got, r.top)
+	area := r.guide.areas[0].rect
+	if area.Dy() != 800 {
+		t.Errorf("the page takes %v", area)
 	}
-	d.press("I")
-	if got := area(); got.Dy() < 799 {
-		t.Errorf("without bars: %v", got)
+	d.click(550, 400)
+	if got := r.guide.areas[0].rect; r.showBar || got != area {
+		t.Errorf("bars %v, the page moved from %v to %v", r.showBar, area, got)
 	}
-	// A strip starts below the bar, and does not move when that goes away.
-	d.press("3", "I")
-	if r.top == 0 || r.strip.Position.Offset != 0 {
-		t.Errorf("top %d, %+v", r.top, r.strip.Position)
+	d.press("3", key.NameSpace)
+	before := r.strip.Position
+	d.click(550, 400)
+	if got := r.strip.Position; !r.showBar || got.First != before.First || got.Offset != before.Offset {
+		t.Errorf("bars %v, the strip moved from %+v to %+v", r.showBar, before, got)
 	}
 	d.press(key.NameSpace)
-	place := func() int { return r.strip.Position.Offset - r.top }
-	before := place()
-	d.press("I")
-	if got := place(); got != before {
-		t.Errorf("it moved from %d to %d", before, got)
+	if r.showBar {
+		t.Error("the bars stay while scrolling")
 	}
 }
 
@@ -1036,6 +1034,11 @@ func TestMenu(t *testing.T) {
 	d.press(key.NameReturn, key.NameReturn, key.NameReturn)
 	d.tap(&d.a.menu)
 	d.shot("menu-reader")
+	for _, it := range d.a.popup.items() {
+		if it.label == "Next issue" || it.label == "Thumbnails" {
+			t.Errorf("%q is in the menu, and has a button", it.label)
+		}
+	}
 	d.chooseItem("Two pages")
 	if d.a.reader.mode != twoPages {
 		t.Error("not two pages")
@@ -1162,9 +1165,9 @@ func TestWebtoonFit(t *testing.T) {
 	fits("fit page")
 	d.shot("webtoon-page")
 	// It stays that way with the bars, when turning pages and by the screen.
-	top := r.top
+	shown := r.showBar
 	d.press("I")
-	if r.top == top {
+	if r.showBar == shown {
 		t.Error("the bars are as before")
 	}
 	fits("with other bars")

@@ -240,15 +240,18 @@ func (a *App) mainMenu() []menuItem {
 		}
 		add(true, blur, keys.Blur, func() { a.setBlur(!a.Blur) })
 	case viewReader:
-		add(a.book.shelf.beside(1) >= 0, "Next issue", keys.NextIssue, func() { a.readBeside(1) })
-		add(a.book.shelf.beside(-1) >= 0, "Previous issue", keys.PreviousIssue, func() { a.readBeside(-1) })
-		all = append(all, menuItem{label: "Thumbnails", action: keys.Thumbnails, active: a.reader.showPane, do: a.reader.togglePane})
+		// These have buttons, unless there is no room for them.
+		add(a.next.dropped && a.book.shelf.beside(1) >= 0, "Next issue", keys.NextIssue, func() { a.readBeside(1) })
+		add(a.previous.dropped && a.book.shelf.beside(-1) >= 0, "Previous issue", keys.PreviousIssue, func() { a.readBeside(-1) })
+		if a.thumbs.dropped {
+			all = append(all, menuItem{label: "Thumbnails", action: keys.Thumbnails, active: a.reader.showPane, do: a.reader.togglePane})
+		}
 		all = append(all, a.viewMenu()...)
 	}
+	all = append(all, menuItem{label: "cbzread"})
 	if a.view != viewProblems && len(a.problems) > 0 {
 		add(true, count(len(a.problems), "problem"), keys.Problems, a.showProblems)
 	}
-	all = append(all, menuItem{label: "cbzread"})
 	add(true, "Full screen", keys.Fullscreen, a.host.ToggleFullscreen)
 	add(true, "Keys", keys.Help, func() { a.openPanel(helpPanel) })
 	add(true, "Settings", keys.Settings, func() { a.openPanel(settingsPanel) })

@@ -40,21 +40,17 @@ type fit int
 const (
 	fitPage fit = iota // all of it is visible
 	fitWidth
-	fitHeight
 	fits
 )
 
 func (f fit) String() string {
-	return [...]string{"Fit page", "Fit width", "Fit height"}[f]
+	return [...]string{"Fit page", "Fit width"}[f]
 }
 
 // box is what a page has to fit in. A zero dimension is unlimited.
 func (f fit) box(view image.Point) image.Point {
-	switch f {
-	case fitWidth:
+	if f == fitWidth {
 		view.Y = 0
-	case fitHeight:
-		view.X = 0
 	}
 	return view
 }
@@ -119,8 +115,7 @@ type reader struct {
 	showPane bool
 	pane     grid // thumbnails beside the page
 
-	top     int         // the height of the bar above the pages, if it is shown
-	whole   image.Point // the window, with the bars
+	whole   image.Point // the size of the window
 	card    bool        // the end card is shown
 	cardTag bool
 	ended   time.Time // when the user last tried to go past the end
@@ -232,37 +227,24 @@ func (a *App) layoutReading(gtx layout.Context) {
 	a.readerPointer(gtx)
 	a.sliderInput(gtx)
 
-	// The pages are between the bars, as long as those are there.
-	bars := r.showBar
-	var top op.CallOp
-	var act func()
-	height := 0
-	if bars {
-		macro := op.Record(gtx.Ops)
-		height, act = a.layoutTools(gtx)
-		top = macro.Stop()
-	}
-	r.setTop(height)
-	pages := r.inner(gtx)
-
 	area := clip.Rect{Max: view}.Push(gtx.Ops)
 	a.animate(gtx)
 	a.place.scrolled = a.place.scrolled || r.scrolled
-	r.scrolled = false
+	if r.scrolled {
+		r.scrolled, r.showBar = false, false // As when turning a page.
+	}
 	r.guide.areas, r.failed = r.guide.areas[:0], nil
 	r.whole = view
-	within(gtx, pages, func(gtx layout.Context) {
-		if r.mode == webtoon {
-			a.layoutStrip(gtx)
-		} else {
-			a.layoutPage(gtx)
-			r.at = 1
-			if n := a.book.PageCount(); n > 1 {
-				r.at = float32(a.reached()) / float32(n-1)
-			}
+	if r.mode == webtoon {
+		a.layoutStrip(gtx)
+	} else {
+		a.layoutPage(gtx)
+		r.at = 1
+		if n := a.book.PageCount(); n > 1 {
+			r.at = float32(a.reached()) / float32(n-1)
 		}
-		a.layoutGuide(gtx)
-	})
+	}
+	a.layoutGuide(gtx)
 	// This goes on top, so that all input comes here and none to the list.
 	event.Op(gtx.Ops, r)
 	if idle := gtx.Now.Sub(r.moved); idle >= hideAfter {
@@ -285,45 +267,17 @@ func (a *App) layoutReading(gtx layout.Context) {
 	} else {
 		a.layoutNext(gtx)
 	}
-	if !bars {
+	// The bars are on top of the page, so that it stays as it is.
+	if !r.showBar {
 		a.drawBar(gtx, image.Rect(0, view.Y-gtx.Dp(3), view.X, view.Y))
 		return
 	}
 	a.layoutSlider(gtx)
-	top.Add(gtx.Ops)
-	act()
+	a.layoutTools(gtx)
 }
 
-// inner is the part of the window for the pages.
-func (r *reader) inner(gtx layout.Context) image.Rectangle {
-	view := gtx.Constraints.Max
-	bottom := 0
-	if r.top > 0 {
-		bottom = gtx.Dp(sliderHeight)
-	}
-	return image.Rect(0, min(r.top, view.Y), view.X, max(view.Y-bottom, r.top, 1))
-}
-
-// middle is the middle of that.
-func (r *reader) middle(gtx layout.Context) f32.Point {
-	in := r.inner(gtx)
-	return layout.FPt(in.Min.Add(in.Max)).Mul(0.5)
-}
-
-// setTop makes room for the bars, or takes it away. What is on screen of a strip
-// stays where it is, unless it is at the start.
-func (r *reader) setTop(height int) {
-	// Pages that fill the window get another size instead.
-	if pos := &r.strip.Position; r.mode == webtoon && r.column != columnPage && height != r.top && (pos.First > 0 || pos.Offset > 0) {
-		pos.Offset += height - r.top
-		pos.BeforeEnd = true
-	}
-	r.top = height
-}
-
-// layoutTools draws the bar at the top. It returns its height, and what to do once
-// everything is drawn.
-func (a *App) layoutTools(gtx layout.Context) (int, func()) {
+// layoutTools draws the bar at the top.
+func (a *App) layoutTools(gtx layout.Context) {
 	r, b := &a.reader, a.book
 	macro := op.Record(gtx.Ops)
 	a.thumbs.active = r.showPane
@@ -351,27 +305,25 @@ func (a *App) layoutTools(gtx layout.Context) (int, func()) {
 	fillRect(gtx, image.Rectangle{Max: dims.Size}, colBg)
 	call.Add(gtx.Ops)
 	top.Pop()
-	return dims.Size.Y, func() {
-		clicked := func(b *button) bool {
-			on := b.clicked
-			b.clicked = false
-			return on
-		}
-		switch {
-		case clicked(&a.shift):
-			a.shiftPairs()
-		case clicked(&a.thumbs):
-			r.togglePane()
-			a.host.Invalidate()
-		case clicked(&a.full):
-			a.host.ToggleFullscreen()
-		case clicked(&a.back):
-			a.goBack()
-		case clicked(&a.previous):
-			a.readBeside(-1)
-		case clicked(&a.next):
-			a.readBeside(1)
-		}
+	clicked := func(b *button) bool {
+		on := b.clicked
+		b.clicked = false
+		return on
+	}
+	switch {
+	case clicked(&a.shift):
+		a.shiftPairs()
+	case clicked(&a.thumbs):
+		r.togglePane()
+		a.host.Invalidate()
+	case clicked(&a.full):
+		a.host.ToggleFullscreen()
+	case clicked(&a.back):
+		a.goBack()
+	case clicked(&a.previous):
+		a.readBeside(-1)
+	case clicked(&a.next):
+		a.readBeside(1)
 	}
 }
 
@@ -469,9 +421,7 @@ func (a *App) layoutPage(gtx layout.Context) {
 	view := gtx.Constraints.Max
 	// While zooming, load only every doubling and let the GPU do the rest.
 	full := r.fit.box(view)
-	// It is loaded for the whole window, so that it need not be again when the
-	// bars go away.
-	box := r.fit.box(r.whole)
+	box := full
 	if r.zoom > 1 {
 		box = box.Mul(1 << int(math.Ceil(math.Log2(float64(r.zoom)))))
 	}
@@ -604,8 +554,7 @@ func (a *App) layoutStrip(gtx layout.Context) {
 	get := func(i int) (*pix.Image, error) {
 		box := image.Pt(size(i).X, 0)
 		if r.column == columnPage {
-			// As in the other modes, it need not be loaded again without the bars.
-			box = layout.FPt(image.Pt(view.X, r.whole.Y)).Mul(r.zoom).Round()
+			box = layout.FPt(view).Mul(r.zoom).Round()
 		}
 		img, err := a.cache.Get(pix.Key{Book: b.ID(), Page: i}, box, b.fetch(i, box.X))
 		// Knowing the shape before a page comes into view keeps it from
@@ -849,7 +798,7 @@ func (a *App) zoomBy(gtx layout.Context, by float32, at f32.Point) {
 	r.zoomTo(zoom, at)
 	if r.mode == webtoon {
 		// Keep the part of the strip under the pointer in place.
-		y := at.Y + float32(r.inner(gtx).Dy())/2
+		y := at.Y + float32(gtx.Constraints.Max.Y)/2
 		pos := &r.strip.Position
 		pos.Offset = int((float32(pos.Offset)+y)*r.zoom/old - y)
 		pos.BeforeEnd = true
@@ -916,7 +865,7 @@ func (a *App) readerPointer(gtx layout.Context) {
 			case r.isSwipe(gtx, moved):
 				a.turn(-sign(moved.X), false)
 			case r.dragging || moved.X*moved.X+moved.Y*moved.Y > float32(gtx.Dp(24)*gtx.Dp(24)):
-			case !a.clickBubble(gtx, r.press.Round().Sub(image.Pt(0, r.top))):
+			case !a.clickBubble(gtx, r.press.Round()):
 				a.clickPage(r.press.X / view.X)
 			}
 			r.pressed, r.dragging = false, false
@@ -958,7 +907,7 @@ func (a *App) zoomPinch(gtx layout.Context) {
 		if by > 0.98 && by < 1.02 {
 			return // Collect small movements.
 		}
-		a.zoomBy(gtx, apart/r.spread, at[0].Add(at[1]).Mul(0.5).Sub(r.middle(gtx)))
+		a.zoomBy(gtx, apart/r.spread, at[0].Add(at[1]).Mul(0.5).Sub(layout.FPt(gtx.Constraints.Max).Mul(0.5)))
 	}
 	r.spread = apart
 }
@@ -981,7 +930,7 @@ func (a *App) wheel(gtx layout.Context, e pointer.Event) {
 	if e.Modifiers.Contain(key.ModCtrl) {
 		// A notch of a mouse wheel is much more than a touchpad movement.
 		by := math.Exp(-float64(e.Scroll.Y) / float64(gtx.Dp(400)))
-		a.zoomBy(gtx, float32(min(max(by, 0.8), 1.25)), e.Position.Sub(r.middle(gtx)))
+		a.zoomBy(gtx, float32(min(max(by, 0.8), 1.25)), e.Position.Sub(layout.FPt(gtx.Constraints.Max).Mul(0.5)))
 		return
 	}
 	if e.Scroll.X != 0 {

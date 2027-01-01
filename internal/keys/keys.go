@@ -147,7 +147,7 @@ var Groups = []Group{
 		{Webtoon, "Webtoon", reading, "3"},
 		{NextMode, "Next way to show pages", reading, "m"},
 		{ShiftPairs, "Shift the pairs of pages", reading, "s"},
-		{Fit, "Fit the page, its width or height", reading, "w"},
+		{Fit, "Fit the page or its width", reading, "w"},
 		{NextIssue, "Next issue", reading, "n"},
 		{PreviousIssue, "Previous issue", reading, "N"},
 		{Thumbnails, "Thumbnails beside the page", reading, "t,F9"},

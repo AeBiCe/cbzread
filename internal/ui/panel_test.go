@@ -229,7 +229,7 @@ func TestKeySettings(t *testing.T) {
 	d.a.Configure(config, Schemes{}, nil)
 	d.settle()
 	d.press(",")
-	d.choose("Fit the page, its width or height", 1) // Add
+	d.choose("Fit the page or its width", 1) // Add
 	d.shot("settings-ask")
 	d.press("M")
 	if got := d.a.notice.text; got != "m was for: Next way to show pages" {
@@ -251,7 +251,7 @@ func TestKeySettings(t *testing.T) {
 	if d.a.reader.mode != twoPages {
 		t.Error("Ctrl+Tab does nothing")
 	}
-	d.press("1", "W", "W", key.NameSpace)
+	d.press("1", "W", key.NameSpace)
 	d.want("space is no longer in use", viewReader, 0)
 	d.press("Z", "J")
 	d.want("half of it", viewReader, 1)

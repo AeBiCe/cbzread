@@ -57,7 +57,7 @@ const MinCoverSize, MaxCoverSize = -2, 5 // about 100 to 490 dp wide
 
 var (
 	Modes = []string{"one-page", "two-pages", "webtoon"}
-	Fits  = []string{"page", "width", "height"}
+	Fits  = []string{"page", "width"}
 	// WebtoonFits are for webtoons. The first is a narrow column.
 	WebtoonFits = []string{"column", "page", "width"}
 	// Sorts are the orders of the series in the library.
@@ -73,6 +73,9 @@ func (s Settings) Check() error {
 			return nil
 		}
 		return fmt.Errorf(`%q must be one of "%s"`, name, strings.Join(all, `", "`))
+	}
+	if s.Fit == "height" {
+		s.Fit = "" // Older versions had it. Now it is the same as "page".
 	}
 	if err := cmp.Or(oneOf("reading_mode", s.ReadingMode, Modes), oneOf("fit", s.Fit, Fits), oneOf("webtoon_fit", s.WebtoonFit, WebtoonFits), oneOf("sort", s.Sort, Sorts), oneOf("bubble_order", s.BubbleOrder, Orders), s.Keys.Check()); err != nil {
 		return err

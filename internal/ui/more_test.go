@@ -58,7 +58,7 @@ func TestTwoPages(t *testing.T) {
 	if d.want("wide pages scroll", viewReader, 1); d.a.reader.room.Y == 0 {
 		t.Error("nothing to scroll")
 	}
-	d.press("W", "W", key.NameEnd, key.NameRightArrow)
+	d.press("W", key.NameEnd, key.NameRightArrow)
 	d.want("end", viewReader, 7)
 	d.press("Q")
 	if d.a.saved != 8 || !d.a.readState(d.a.library[0].Issues[0]).finished {

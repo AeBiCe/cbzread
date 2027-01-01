@@ -2,7 +2,6 @@ package ui
 
 import (
 	"image"
-	"path/filepath"
 	"testing"
 
 	"gioui.org/f32"
@@ -50,29 +49,9 @@ func TestFit(t *testing.T) {
 		t.Errorf("changed to %v in webtoon mode", r.fit)
 	}
 	d.press("W")
-	if r.fit != fitHeight || r.room != (f32.Point{}) {
-		t.Errorf("%v, room %v", r.fit, r.room)
-	}
-	d.press("W")
 	if r.fit != fitPage || r.room != (f32.Point{}) || d.a.own().Fit != "page" {
 		t.Errorf("%v, room %v", r.fit, r.room)
 	}
-}
-
-func TestFitHeightOfWidePage(t *testing.T) {
-	dir := t.TempDir()
-	makeComic(t, filepath.Join(dir, "wide.cbz"), "", 2, image.Pt(1600, 600))
-	d := newDriver(t, dir)
-	d.settle()
-	d.press(key.NameReturn, "W", "W")
-	r := &d.a.reader
-	if r.room.Y != 0 || r.room.X < 100 || !atEdge(r.pan.X, r.room.X, -1) {
-		t.Fatalf("room %v, pan %v", r.room, r.pan)
-	}
-	d.press(key.NameRightArrow)
-	d.want("scrolls sideways first", viewReader, 0)
-	d.press(key.NameEnd, key.NameLeftArrow)
-	d.want("turns back at once", viewReader, 0)
 }
 
 func TestMouseBack(t *testing.T) {

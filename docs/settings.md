@@ -29,7 +29,7 @@ the program last until you quit.
 | `servers` | See [Servers](servers.md) |
 | `theme` | See below |
 | `reading_mode` | `one-page`, `two-pages` or `webtoon` |
-| `fit` | `page`, `width` or `height` |
+| `fit` | `page` or `width` |
 | `webtoon_fit` | The same for webtoons: `column` (a narrow one), `page` or `width` |
 | `bubble_order` | `auto`, `left-to-right` or `right-to-left`, see [Speech bubbles](speech-bubbles.md) |
 | `cover_size` | From -2 to 5; 0 is normal |
