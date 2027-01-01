@@ -37,6 +37,8 @@ type parent struct {
 	mu   sync.Mutex // guards the following
 	from string     // where the picker starts
 	tab  string     // to show after starting again
+	// fresh is a folder that was just added, to show after starting again.
+	fresh string
 }
 
 // session is one run of the reader, with the settings that it has. Those do not
@@ -98,8 +100,8 @@ func (p *parent) setFrom(path string) {
 func (p *parent) load() *session {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := setup{Restore: len(p.args) == 0, ConfigPath: p.config, Tab: p.tab}
-	p.tab = ""
+	s := setup{Restore: len(p.args) == 0, ConfigPath: p.config, Tab: p.tab, New: p.fresh}
+	p.tab, p.fresh = "", ""
 	cfg, wrong, err := config.Load(p.config)
 	if err != nil {
 		log.Printf("%s: %v", p.config, err)
@@ -224,22 +226,21 @@ func (p *session) do(r request) (reply, error) {
 		if err != nil || path == "" {
 			return reply{}, err
 		}
-		return reply{}, openWindow(p.exe, path, p.confined)
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return reply{}, openWindow(p.exe, path, p.confined)
+		}
+		return p.addFolder(path)
 	case doAddFolder:
 		path, err := p.pick(ui.PickFolder)
 		if err != nil || path == "" {
 			return reply{}, err
 		}
-		if err := p.keepFolder(path); err != nil {
-			return reply{}, err
-		}
-		p.setTab("local")
-		return reply{Changed: true}, nil
+		return p.addFolder(path)
 	case doKeepShown:
 		if !p.setup.Keep {
 			return reply{}, errors.New("there is no folder to add")
 		}
-		return reply{}, p.keepFolder(p.args[0])
+		return reply{}, p.keepFolder(p.setup.Roots[0])
 	case doForgetFolder, doKeepFolder:
 		if r.Index < p.setup.FixedFolders || r.Index >= len(p.settings.Folders) {
 			return reply{}, errors.New("there is no such folder")
@@ -288,6 +289,31 @@ func (p *session) do(r request) (reply, error) {
 	return reply{}, errors.New("unknown request")
 }
 
+// addFolder adds a folder that the user picked to the library, and shows it there
+// when the reader starts again.
+func (p *session) addFolder(path string) (reply, error) {
+	// A window for something that the user named shows that, and not the library.
+	missing := !p.setup.Restore && !slices.Contains(p.setup.Roots, path)
+	err := p.keepFolder(path)
+	if errors.As(err, new(alreadyKept)) && missing {
+		err = nil // It is in the library, but that is not what this window shows.
+	}
+	if err != nil {
+		return reply{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tab, p.fresh = "local", path; missing {
+		p.args = append(slices.Clone(p.args), path)
+	}
+	return reply{Changed: true}, nil
+}
+
+// alreadyKept is a folder that cannot be added because it is there already.
+type alreadyKept string
+
+func (a alreadyKept) Error() string { return string(a) + " is in the library already" }
+
 // keepFolder adds a folder to the library.
 func (p *session) keepFolder(path string) error {
 	// The reader can read all that is in the library's folders. Nothing there may
@@ -299,7 +325,7 @@ func (p *session) keepFolder(path string) error {
 	}
 	return p.change(func(a *config.Added) error {
 		if slices.Contains(a.Folders, path) || slices.Contains(p.settings.Folders[:p.setup.FixedFolders], path) {
-			return fmt.Errorf("%s is in the library already", path)
+			return alreadyKept(path)
 		}
 		a.AddFolder(path)
 		return nil

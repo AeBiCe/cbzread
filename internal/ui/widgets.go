@@ -375,11 +375,75 @@ type grid struct {
 
 	// level is the size of the thumbnails, in steps from the normal size.
 	level int
+	// sections divide the cells, if there are any. Together they have all cells.
+	sections []section
 	// The cells of the last frame, to keep the place when they change.
 	cols  int
 	size  image.Point
+	rows  []gridRow
 	wheel float32 // wheel movement towards the next step
 	part  glide   // scrolling by less than a pixel
+}
+
+// section is a part of a grid with a title above it.
+type section struct {
+	title string
+	n     int // of cells
+}
+
+// gridRow is a row of cells, or a title if it has one.
+type gridRow struct {
+	title    string
+	first, n int
+}
+
+func (g *grid) layRows(n, cols int) []gridRow {
+	all := g.sections
+	if all == nil {
+		all = []section{{n: n}}
+	}
+	var rows []gridRow
+	first := 0
+	for _, s := range all {
+		if s.title != "" {
+			rows = append(rows, gridRow{title: s.title, first: first})
+		}
+		for end := first + s.n; first < end; first += cols {
+			rows = append(rows, gridRow{first: first, n: min(cols, end-first)})
+			if end-first < cols {
+				first = end
+				break
+			}
+		}
+	}
+	return rows
+}
+
+// rowOf returns the row that a cell is in.
+func (g *grid) rowOf(cell int) int {
+	for i, r := range g.rows {
+		if cell >= r.first && cell < r.first+r.n {
+			return i
+		}
+	}
+	return 0
+}
+
+// upDown returns the cell some rows further. It stops at the first and the last.
+func (g *grid) upDown(cell, by, n int) int {
+	at := g.rowOf(cell)
+	col, step := cell-g.rows[at].first, sign(float32(by))
+	for by != 0 {
+		if at += step; at < 0 {
+			return 0
+		} else if at >= len(g.rows) {
+			return n - 1
+		}
+		if g.rows[at].n > 0 {
+			by -= step
+		}
+	}
+	return g.rows[at].first + min(col, g.rows[at].n-1)
 }
 
 func (g *grid) sel(i int) {
@@ -390,12 +454,12 @@ func (g *grid) sel(i int) {
 // after scrolling with the mouse.
 func (g *grid) intoView(n int) {
 	pos := g.list.Position
-	if row := g.selected / g.cols; pos.Count > 0 && (row < pos.First || row >= pos.First+pos.Count) {
+	if row := g.rowOf(g.selected); pos.Count > 0 && (row < pos.First || row >= pos.First+pos.Count) {
 		first := pos.First
 		if pos.Offset > 0 && pos.Count > 1 {
 			first++ // This one is cut off.
 		}
-		g.selected = min(first*g.cols, n-1)
+		g.selected = min(g.rows[min(first, len(g.rows)-1)].first, n-1)
 	}
 	g.sel(g.selected)
 }
@@ -455,14 +519,21 @@ func (g *grid) columns(gtx layout.Context) (cell, cols, left int) {
 }
 
 // keepPlace corrects the scroll position after the cells changed size.
-func (g *grid) keepPlace(cols int, size image.Point) {
-	pos := &g.list.Position
-	if g.cols != 0 && (g.cols != cols || g.size != size) {
-		row := g.selected / g.cols
-		if row >= pos.First && row < pos.First+pos.Count {
-			g.reveal = true
+func (g *grid) keepPlace(n, cols int, size image.Point) {
+	pos, old := &g.list.Position, g.rows
+	g.rows = g.layRows(n, cols)
+	if g.cols != 0 && (g.cols != cols || g.size != size) && len(old) > 0 {
+		at := min(pos.First, len(old)-1)
+		for i, r := range old {
+			if r.n > 0 && g.selected >= r.first && g.selected < r.first+r.n && i >= at && i < at+pos.Count {
+				g.reveal = true
+			}
 		}
-		pos.First = pos.First * g.cols / cols
+		row := g.rowOf(old[at].first)
+		if old[at].title != "" && row > 0 {
+			row-- // Its title.
+		}
+		pos.First = row
 		pos.Offset = pos.Offset * size.Y / g.size.Y
 	}
 	g.cols, g.size = cols, size
@@ -491,14 +562,13 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 	if g.height > 0 {
 		size.Y = textDp(gtx, g.height)
 	}
-	g.keepPlace(cols, size)
+	g.keepPlace(n, cols, size)
 	open := -1
 	if n == 0 {
 		return open
 	}
 
-	page := max(view.Y/size.Y, 1) * cols
-	half := max(view.Y/size.Y/2, 1) * cols
+	page, half := max(view.Y/size.Y, 1), max(view.Y/size.Y/2, 1)
 	for in != nil {
 		action, ok := in.next(gtx, keys.Left, keys.Right, keys.Up, keys.Down, keys.PageUp, keys.PageDown,
 			keys.HalfUp, keys.HalfDown, keys.First, keys.Last, keys.RowStart, keys.RowEnd, keys.Select)
@@ -521,27 +591,28 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 		case keys.Right:
 			to++
 		case keys.Up:
-			if to < cols {
+			if g.rows[g.rowOf(to)].first == 0 {
 				g.edge = -1
 			}
-			to -= cols
+			to = g.upDown(to, -1, n)
 		case keys.Down:
-			if to/cols == (n-1)/cols {
+			if g.rowOf(to) == g.rowOf(n-1) {
 				g.edge = 1
 			}
-			to += cols
+			to = g.upDown(to, 1, n)
 		case keys.PageUp:
-			to -= page
+			to = g.upDown(to, -page, n)
 		case keys.PageDown:
-			to += page
+			to = g.upDown(to, page, n)
 		case keys.HalfUp:
-			to -= half
+			to = g.upDown(to, -half, n)
 		case keys.HalfDown:
-			to += half
+			to = g.upDown(to, half, n)
 		case keys.RowStart:
-			to -= to % cols
+			to = g.rows[g.rowOf(to)].first
 		case keys.RowEnd:
-			to += cols - 1 - to%cols
+			row := g.rows[g.rowOf(to)]
+			to = row.first + row.n - 1
 		case keys.First:
 			to = 0
 		case keys.Last:
@@ -552,14 +623,32 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 		}
 		g.sel(min(max(to, 0), n-1))
 	}
+	titleY := textDp(gtx, 36)
+	height := func(r gridRow) int {
+		if r.title != "" {
+			return titleY
+		}
+		return size.Y
+	}
 	if g.reveal {
 		g.reveal = false
 		pos := &g.list.Position
-		row := g.selected / cols
-		top := (row-pos.First)*size.Y - pos.Offset
+		row := g.rowOf(g.selected)
+		// The title goes with the first row below it.
+		first := row
+		if row > 0 && g.rows[row-1].title != "" {
+			first--
+		}
+		top := -pos.Offset
+		for i := pos.First; i < first; i++ {
+			top += height(g.rows[i])
+		}
+		if first < pos.First {
+			top = -1
+		}
 		if top < 0 {
-			pos.First, pos.Offset = row, 0
-		} else if top+size.Y > view.Y {
+			pos.First, pos.Offset = first, 0
+		} else if (row > first && top+titleY+size.Y > view.Y) || (row == first && top+size.Y > view.Y) {
 			pos.First, pos.Offset = row, min(size.Y-view.Y, 0)
 		}
 		pos.BeforeEnd = true
@@ -567,15 +656,22 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 
 	defer clip.Rect{Max: view}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &g.mouse)
-	rows := (n + cols - 1) / cols
 	list := scrolling(th, &g.list)
 	list.AnchorStrategy = material.Overlay // Else it would cut off the last column.
-	list.Layout(gtx, rows, func(gtx layout.Context, row int) layout.Dimensions {
-		for col := range cols {
-			i := row*cols + col
-			if i >= n {
-				break
-			}
+	list.Layout(gtx, len(g.rows), func(gtx layout.Context, row int) layout.Dimensions {
+		if title := g.rows[row].title; title != "" {
+			l := material.Label(th, 15, title)
+			l.MaxLines, l.Font.Weight = 1, font.Bold
+			lgtx := gtx
+			x := left + gtx.Dp(gap)
+			lgtx.Constraints = layout.Constraints{Max: image.Pt(max(view.X-2*x, 1), titleY)}
+			at := op.Offset(image.Pt(x, textDp(gtx, 10))).Push(gtx.Ops)
+			l.Layout(lgtx)
+			at.Pop()
+			return layout.Dimensions{Size: image.Pt(view.X, titleY)}
+		}
+		for col := range g.rows[row].n {
+			i := g.rows[row].first + col
 			for {
 				e, ok := g.clicks[i].Update(gtx.Source)
 				if !ok {

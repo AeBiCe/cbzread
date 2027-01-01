@@ -35,7 +35,7 @@ const (
 
 // Title is that of the window.
 func (k PickKind) Title() string {
-	return [...]string{"Open a comic or a folder", "Add a folder to the library", "Choose a color scheme"}[k]
+	return [...]string{"Open a comic, or add a folder", "Add a folder to the library", "Choose a color scheme"}[k]
 }
 
 // Takes reports whether a file can be picked.
@@ -363,10 +363,7 @@ func (p *Picker) Layout(gtx layout.Context) {
 	first = append(first, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 		return searchBar(gtx, p.th, &p.filter, "Filter, or type a path", typing)
 	}))
-	p.open.label = "Open this folder"
-	if p.kind == PickFolder {
-		p.open.label = "Add this folder"
-	}
+	p.open.label = "Add this folder"
 	if p.comics > 0 {
 		p.open.label += " (" + count(p.comics, "comic") + ")"
 	}

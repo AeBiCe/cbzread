@@ -20,6 +20,9 @@ type Entry struct {
 	// Group is the series the comic belongs to: the one it names itself or,
 	// failing that, the folder it is in. It is empty if there is neither.
 	Group string
+	// Root is the folder given to Scan that the comic is in. If there are several, it
+	// is the innermost. It is empty for a comic that was given itself.
+	Root  string
 	Info  Info
 	Pages int
 	Added time.Time // when the file was last changed, which is close enough
@@ -32,6 +35,31 @@ type Entry struct {
 // cannot be read are passed to problem.
 func Scan(ctx context.Context, roots []string, found func(Entry), problem func(error)) {
 	seen := map[string]bool{}
+	reals := make([]string, len(roots))
+	for i, root := range roots {
+		// The user named the root, so it may itself be a link.
+		real, err := filepath.EvalSymlinks(root)
+		if err == nil {
+			real, err = filepath.Abs(real)
+		}
+		if err != nil {
+			problem(err)
+			continue
+		}
+		reals[i] = real
+	}
+	innermost := func(p string) string {
+		best := -1
+		for i, real := range reals {
+			if real != "" && strings.HasPrefix(p, strings.TrimSuffix(real, "/")+"/") && (best < 0 || len(real) > len(reals[best])) {
+				best = i
+			}
+		}
+		if best < 0 {
+			return ""
+		}
+		return roots[best]
+	}
 	add := func(p, root string) {
 		if seen[p] {
 			return
@@ -40,6 +68,9 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 		e := Entry{Path: p}
 		if st, err := os.Stat(p); err == nil {
 			e.Added = st.ModTime()
+		}
+		if root != "" {
+			e.Root = innermost(p)
 		}
 		b, err := Open(p)
 		if err != nil {
@@ -55,14 +86,8 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 		}
 		found(e)
 	}
-	for _, root := range roots {
-		// The user named the root, so it may itself be a link.
-		real, err := filepath.EvalSymlinks(root)
-		if err == nil {
-			real, err = filepath.Abs(real)
-		}
-		if err != nil {
-			problem(err)
+	for _, real := range reals {
+		if real == "" {
 			continue
 		}
 		if st, err := os.Stat(real); err == nil && !st.IsDir() {
@@ -88,11 +113,12 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 // Series is a group of comics that belong together, in reading order.
 type Series struct {
 	Name   string
+	Root   string // see Entry
 	Issues []Entry
 }
 
 // GroupSeries sorts comics into series. A comic without a group becomes a
-// series of its own.
+// series of its own. Comics in different roots are never in the same series.
 func GroupSeries(es []Entry) []Series {
 	var all []Series
 	index := map[string]int{}
@@ -102,11 +128,12 @@ func GroupSeries(es []Entry) []Series {
 		if name == "" {
 			name, key = e.Info.Name(), "\x00"+e.Path
 		}
+		key = e.Root + "\x00" + key
 		i, ok := index[key]
 		if !ok {
 			i = len(all)
 			index[key] = i
-			all = append(all, Series{Name: name})
+			all = append(all, Series{Name: name, Root: e.Root})
 		}
 		all[i].Issues = append(all[i].Issues, e)
 	}

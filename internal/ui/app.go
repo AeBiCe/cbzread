@@ -56,9 +56,10 @@ type Host struct {
 	SetTitle         func(string)
 	ToggleFullscreen func()
 	Quit             func()
-	// Choose lets the user pick a comic or a folder, and opens that in a new
-	// window. It returns when that is done. It may be nil.
-	Choose func() error
+	// Choose lets the user pick a comic or a folder. A comic is opened in a new
+	// window, and a folder is added to the library. It reports whether Restart is
+	// needed.
+	Choose func(int) (bool, error)
 
 	// The others are about what belongs to the library; see Library. They take the
 	// index of a folder or server, where that matters, and say if the program has
@@ -183,7 +184,7 @@ func New(roots []string, store *progress.Store, host Host) *App {
 		full: button{icon: fourCorners, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
 		previous: button{label: "Previous issue", action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
-		open:     button{icon: drawFolder, tip: "Open a comic or folder", action: keys.Open, drop: 4},
+		open:     button{icon: drawFolder, tip: "Open a comic, or add a folder", action: keys.Open, drop: 4},
 		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: bars, action: keys.Menu},
 		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, tip: "Look for changes", action: keys.Refresh, drop: 5},
 		resume: grid{tiles: true}, lib: newLibrary(),
@@ -276,23 +277,25 @@ func (a *App) syncLibrary() (scanning bool) {
 		a.progressSaved(a.progress.Rename(ids))
 	}
 	// Series can move as more are found, so keep the user's place by name.
-	open, selected := "", ""
+	type place struct{ root, name string }
+	at := func(i int) place { return place{a.library[i].Root, a.library[i].Name} }
+	open, selected := place{}, place{}
 	if a.series < len(a.library) {
-		open = a.library[a.series].Name
+		open = at(a.series)
 	}
 	if a.covers.touched && a.covers.selected < len(a.shown) {
-		selected = a.library[a.shown[a.covers.selected]].Name
+		selected = at(a.shown[a.covers.selected])
 	}
 	a.comics = len(found)
 	a.library = comic.GroupSeries(found)
 	a.shown = a.arrange()
-	gone := open != ""
-	for i, s := range a.library {
-		if s.Name == open {
+	gone := open != place{}
+	for i := range a.library {
+		if at(i) == open {
 			a.series, gone = i, false
 		}
 	}
-	a.covers.selected = max(slices.IndexFunc(a.shown, func(i int) bool { return a.library[i].Name == selected }), 0)
+	a.covers.selected = max(slices.IndexFunc(a.shown, func(i int) bool { return at(i) == selected }), 0)
 	if gone {
 		// Its comics may have been moved or deleted since.
 		a.series = 0
@@ -312,6 +315,9 @@ func (a *App) Layout(gtx layout.Context) {
 	tipKeys, a.now = a.in.keys, gtx.Now
 	gtx.Metric.PxPerSp *= textScale(a.prefs.TextSize)
 	scanning := a.syncLibrary()
+	if !scanning {
+		a.showNew()
+	}
 	if !scanning && !a.started {
 		a.started = true
 		if a.comics == 1 && a.view == viewLibrary {

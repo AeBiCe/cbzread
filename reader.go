@@ -73,12 +73,8 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 				w.Option(app.Fullscreen.Option())
 			}
 		},
-		Quit: func() { w.Perform(system.ActionClose) },
-		Choose: func() error {
-			_, err := l.ask(request{Do: doOpen})
-			return err
-		},
-		AddFolder: change(doAddFolder), ForgetFolder: change(doForgetFolder), KeepFolder: change(doKeepFolder),
+		Quit:   func() { w.Perform(system.ActionClose) },
+		Choose: change(doOpen), AddFolder: change(doAddFolder), ForgetFolder: change(doForgetFolder), KeepFolder: change(doKeepFolder),
 		AddServer: change(doAddServer), EditServer: change(doEditServer), ForgetServer: change(doForgetServer), KeepServer: change(doKeepServer),
 		KeepShown: change(doKeepShown), Restart: change(doRestart),
 		Schemes: func() ([]string, error) {
@@ -99,7 +95,7 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 	u.SetSources(sources(l, s.Servers), s.Restore, len(s.Roots) > 0)
 	u.SetLibrary(ui.Library{
 		Folders: s.Folders, Fixed: s.FixedFolders, Schemes: s.Schemes, ConfigPath: s.ConfigPath,
-		Wrong: s.Wrong, Keep: s.Keep, Beside: s.Beside, Tab: s.Tab, Named: !s.Restore,
+		Wrong: s.Wrong, Keep: s.Keep, Beside: s.Beside, Tab: s.Tab, New: s.New, Named: !s.Restore,
 	})
 	go func() {
 		for p := range schemes {

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"image"
-	"log"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -86,7 +86,67 @@ func (a *App) arrange() []int {
 	if by != "name" {
 		slices.SortStableFunc(shown, func(x, y int) int { return when[y].Compare(when[x]) })
 	}
+	a.covers.sections = nil
+	if len(a.roots) < 2 {
+		return shown
+	}
+	// Each folder has its own section, in the order of the settings.
+	order := func(i int) int { return slices.Index(a.roots, a.library[i].Root) }
+	slices.SortStableFunc(shown, func(x, y int) int { return order(x) - order(y) })
+	if n := howMany(shown, func(i int) bool { return order(i) < 0 }); n > 0 {
+		a.covers.sections = append(a.covers.sections, section{n: n}) // Single comics.
+	}
+	for r, root := range a.roots {
+		n := howMany(shown, func(i int) bool { return order(i) == r })
+		title := a.rootName(root)
+		if n == 0 {
+			if query != "" || a.unreadOnly() || isFile(root) {
+				continue
+			}
+			title += " – no comics in this folder"
+		}
+		a.covers.sections = append(a.covers.sections, section{title, n})
+	}
 	return shown
+}
+
+func howMany(all []int, is func(int) bool) (n int) {
+	for _, i := range all {
+		if is(i) {
+			n++
+		}
+	}
+	return n
+}
+
+// rootName is what the section of a folder is called: its name, with the rest of
+// its path if there is another one of that name.
+func (a *App) rootName(root string) string {
+	name := filepath.Base(root)
+	for _, other := range a.roots {
+		if other != root && filepath.Base(other) == name {
+			return name + " (" + filepath.Dir(root) + ")"
+		}
+	}
+	return name
+}
+
+// showNew goes to the folder that was just added, once its comics are known.
+func (a *App) showNew() {
+	root := a.lib.New
+	if root == "" {
+		return
+	}
+	a.lib.New = ""
+	if i := slices.IndexFunc(a.shown, func(i int) bool { return a.library[i].Root == root }); i >= 0 {
+		a.covers.sel(i)
+	}
+	text := "Added " + filepath.Base(root) + " to the library"
+	if i := slices.Index(a.lib.Folders, root); i >= a.lib.Fixed && !a.lib.Named {
+		a.offer(text, "Undo", func() { a.forgetFolder(i) })
+	} else {
+		a.notify(text)
+	}
 }
 
 // searchKeys handles the keys for the search bar. It must run before the bar
@@ -180,7 +240,9 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 					if a.unreadOnly() {
 						title = "Unread series"
 					}
-					h = a.gridTitle(gtx, &a.covers, h, title)
+					if a.covers.sections == nil { // Those have titles of their own.
+						h = a.gridTitle(gtx, &a.covers, h, title)
+					}
 					if a.resumeAll {
 						return size
 					}
@@ -374,26 +436,8 @@ func (a *App) libraryStatus(gtx layout.Context, status string, typing, pin bool)
 	return dims
 }
 
-// pickFile asks for a comic or a folder to open in a new window.
-func (a *App) pickFile() {
-	if a.choosing || a.host.Choose == nil {
-		return
-	}
-	a.choosing = true
-	a.async(func() func() {
-		err := a.host.Choose()
-		return func() {
-			a.choosing = false
-			if err != nil {
-				log.Print(err)
-				p := problem{text: "The file picker did not work", detail: err.Error()}
-				a.addProblem(p)
-				a.notify(p.text)
-			}
-		}
-	})
-	a.host.Invalidate()
-}
+// pickFile asks for a comic to open in a new window, or a folder for the library.
+func (a *App) pickFile() { a.change(a.host.Choose, 0, nil) }
 
 func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, typing bool) layout.Dimensions {
 	macro := op.Record(gtx.Ops)

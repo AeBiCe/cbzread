@@ -34,7 +34,7 @@ are, and a click hides it again.
 | `next_tab` | `Tab` | Next tab |
 | `previous_tab` | `Shift+Tab` | Previous tab |
 | `continue` | `c` | Continue the comic read last |
-| `open` | `o` | Open a comic or folder |
+| `open` | `o` | Open a comic in a new window, or add a folder to the library |
 | `refresh` | `r` | Look for changes |
 | `pin` | `p` | Pin a server's page as a tab |
 | `covers_larger` | `+` `=` `Ctrl++` `Ctrl+=` | Larger covers |

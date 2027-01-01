@@ -51,7 +51,8 @@ If there is a mistake in the file, cbzread says what it is, and can go on withou
 ## Folders and servers
 
 Without any, cbzread asks for them when it starts. Later, they are in the settings
-under "Library". What you add there is kept in `~/.config/cbzread/added.json`, next to
+under "Library", and `o` in the library adds a folder too. If there are several, each has
+its own section. What you add there is kept in `~/.config/cbzread/added.json`, next to
 `config.json`. Only you can read that file, because the addresses of servers are in it.
 cbzread starts again after adding something, because its [sandbox](../SECURITY.md)
 cannot be opened up while it runs. For the same reason it does not accept a folder that

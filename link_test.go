@@ -205,15 +205,34 @@ func TestLibraryChanges(t *testing.T) {
 			t.Errorf("added %s", path)
 		}
 	}
-	if err := s.keepFolder("/more"); err != nil {
-		t.Error(err)
+	if got, err := s.addFolder("/more"); err != nil || !got.Changed {
+		t.Error(got, err)
 	}
-	if got := s.load().setup.Folders; !slices.Equal(got, []string{"/fixed", "/added", "/more"}) {
-		t.Errorf("after starting again: %v", got)
+	if _, err := s.addFolder("/added"); err == nil {
+		t.Error("added one that is there already")
 	}
+	got := s.load().setup
+	if !slices.Equal(got.Folders, []string{"/fixed", "/added", "/more"}) || got.New != "/more" || got.Tab != "local" {
+		t.Errorf("after starting again: %+v", got)
+	}
+	if got := s.load().setup; got.New != "" {
+		t.Errorf("still new: %s", got.New)
+	}
+	// A window for another folder shows the new one as well, also one of the library.
+	s.args = []string{"/named"}
+	named := s.load()
+	for _, path := range []string{"/added", "/newer"} {
+		if _, err := named.addFolder(path); err != nil {
+			t.Error(err)
+		}
+	}
+	if got := s.load().setup; !slices.Equal(got.Roots, []string{"/named", "/added", "/newer"}) || len(got.Folders) != 4 {
+		t.Errorf("a named folder: %+v", got)
+	}
+	s.args = nil
 	// A mistake in the config file does not keep the rest from working.
 	os.WriteFile(s.config, []byte("{\n\"folder\": []}"), 0o600)
-	if got := s.load().setup; got.Wrong == "" || got.FixedFolders != 0 || len(got.Roots) != 2 {
+	if got := s.load().setup; got.Wrong == "" || got.FixedFolders != 0 || len(got.Roots) != 3 {
 		t.Errorf("with a mistake: %+v", got)
 	}
 }

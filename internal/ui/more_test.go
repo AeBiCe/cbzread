@@ -249,13 +249,14 @@ func TestOldProgressMoves(t *testing.T) {
 
 func TestChoose(t *testing.T) {
 	d := newDriver(t, makeLibrary(t))
-	asked := 0
-	d.a.host.Choose = func() error {
+	asked, again := 0, false
+	d.a.host.Choose = func(int) (bool, error) {
 		if asked++; asked == 2 {
-			return errors.New("there is no picker")
+			return false, errors.New("there is no picker")
 		}
-		return nil
+		return again, nil
 	}
+	d.a.host.Restart = func(int) (bool, error) { return false, nil }
 	d.settle()
 	d.shot("open")
 	d.press("O")
@@ -263,7 +264,12 @@ func TestChoose(t *testing.T) {
 	if asked != 2 {
 		t.Errorf("asked %d times", asked)
 	}
-	if len(d.a.problems) != 2 {
-		t.Errorf("problems: %v", d.a.problems)
+	if d.a.notice.text != "There is no picker" || d.quit != 0 {
+		t.Errorf("notice %q, quit %d times", d.a.notice.text, d.quit)
+	}
+	// After adding a folder, it starts again.
+	again = true
+	if d.press("O"); d.quit != 1 {
+		t.Error("it did not start again")
 	}
 }

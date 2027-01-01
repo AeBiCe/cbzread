@@ -31,6 +31,7 @@ type setup struct {
 	Folders      []string
 	FixedFolders int
 	Tab          string   // the tab to show, if it is not the one last used
+	New          string   // the folder that was just added
 	Keep         bool     // whether the user can add what is shown to the library
 	Beside       []string // the other comics in the folder of the one in Roots
 
@@ -50,7 +51,7 @@ type serverName struct {
 // These are the things that the reader can ask of the parent.
 const (
 	doAddress      = "address"       // of a server
-	doOpen         = "open"          // let the user pick what to show in another window
+	doOpen         = "open"          // let the user pick a comic for another window, or a folder for the library
 	doRestart      = "restart"       // start again when this reader has ended
 	doAddFolder    = "add folder"    // let the user pick one for the library
 	doForgetFolder = "forget folder" // remove one that the user added

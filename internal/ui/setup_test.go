@@ -264,7 +264,7 @@ func TestShowAllToContinue(t *testing.T) {
 
 func TestNarrow(t *testing.T) {
 	_, d := pinned(t, settings.Settings{})
-	d.a.host.Choose = func() error { return nil }
+	d.a.host.Choose = func(int) (bool, error) { return false, nil }
 	for _, w := range []int{360, 480, 700, 1100} {
 		d.size = image.Pt(w, 700)
 		d.a.show(-1)
@@ -422,4 +422,86 @@ func TestServerForm(t *testing.T) {
 	if closed != 1 {
 		t.Errorf("closed %d times", closed)
 	}
+}
+
+func TestSections(t *testing.T) {
+	base := t.TempDir()
+	dir := func(name string, comics int) string {
+		p := filepath.Join(base, name)
+		os.MkdirAll(p, 0o700)
+		for i := range comics {
+			makeComic(t, filepath.Join(p, fmt.Sprintf("%s %c.cbz", filepath.Base(name), 'a'+i)), "", 2, image.Pt(60, 90))
+		}
+		return p
+	}
+	roots := []string{dir("x/Comics", 7), dir("Empty", 0), dir("y/Comics", 3), dir("Manga", 9)}
+	q := &asked{}
+	d := newDriverWith(t, q.host, roots...)
+	d.a.SetLibrary(Library{Folders: roots, Fixed: 1, New: roots[3]})
+	d.settle()
+	g := &d.a.covers
+	var titles []string
+	for _, s := range g.sections {
+		titles = append(titles, fmt.Sprint(s.title, ":", s.n))
+	}
+	want := []string{"Comics (" + base + "/x):7", "Empty – no comics in this folder:0", "Comics (" + base + "/y):3", "Manga:9"}
+	if !slices.Equal(titles, want) {
+		t.Fatalf("sections %q", titles)
+	}
+	// The one that was just added is on screen.
+	if g.selected != 10 || g.list.Position.First == 0 {
+		t.Errorf("selected %d, %+v", g.selected, g.list.Position)
+	}
+	d.shot("sections-new")
+	cols := g.cols
+	if cols < 4 || cols > 6 {
+		t.Fatalf("%d columns", cols)
+	}
+	at := func(what string, want int) {
+		t.Helper()
+		if g.selected != want {
+			t.Errorf("%s: %d, want %d", what, g.selected, want)
+		}
+	}
+	d.press(key.NameHome)
+	d.shot("sections")
+	if g.list.Position.First != 0 || g.list.Position.Offset != 0 {
+		t.Errorf("the first title is off screen: %+v", g.list.Position)
+	}
+	d.press(key.NameRightArrow, key.NameRightArrow, key.NameRightArrow)
+	at("right", 3)
+	d.press(key.NameDownArrow)
+	at("down to a shorter row", 6)
+	d.press(key.NameDownArrow)
+	at("down past an empty section", 7+6-cols)
+	d.press(key.NameDownArrow, key.NameDownArrow, key.NameDownArrow)
+	at("down to the end", 18)
+	d.press(key.NameUpArrow)
+	at("up", 10+18-10-cols)
+	d.press(key.NamePageUp, key.NamePageUp, key.NamePageUp)
+	at("page up", 0)
+	// Every cell opens what it shows.
+	d.a.covers.sel(8)
+	d.press(key.NameReturn)
+	if d.want("open", viewComic, 0); d.a.book.Info().Name() != "Comics b" {
+		t.Errorf("opened %s", d.a.book.Info().Name())
+	}
+	d.press("Q")
+	// The place stays when the window gets narrower.
+	d.press(key.NameEnd)
+	d.size.X = 420
+	d.settle()
+	at("narrow", 18)
+	if p := g.list.Position; p.First+p.Count != len(g.rows) {
+		t.Errorf("the last one is not on screen: %+v of %d", p, len(g.rows))
+	}
+	d.shot("sections-narrow")
+	d.a.search.SetText("manga")
+	d.a.filter()
+	if len(g.sections) != 1 || g.sections[0].n != 9 {
+		t.Errorf("search: %+v", g.sections)
+	}
+	d.a.clearSearch()
+	d.chord(key.ModCtrl, "Z")
+	q.want(t, "forget folder 3")
 }

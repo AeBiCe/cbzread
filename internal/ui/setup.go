@@ -29,6 +29,7 @@ type Library struct {
 	Keep              bool     // the folder on screen can be added to the library
 	Beside            []string // the other comics in the folder of the one on screen
 	Tab               string   // the tab to show, if not the one last used
+	New               string   // the folder that was just added to it
 	Named             bool     // the user named what is on screen, so it is not the library
 }
 
