@@ -99,6 +99,7 @@ func (b *File) index(r io.ReaderAt, size int64) error {
 	if len(zr.File) > maxEntries {
 		return errors.New("too many files in archive")
 	}
+	seenInfo := false
 	for _, e := range zr.File {
 		if !e.Mode().IsRegular() {
 			continue
@@ -109,6 +110,11 @@ func (b *File) index(r io.ReaderAt, size int64) error {
 			continue
 		}
 		if strings.EqualFold(name, "ComicInfo.xml") {
+			// Only the first, as thousands of them can share the same data.
+			if seenInfo {
+				continue
+			}
+			seenInfo = true
 			// Broken metadata should not stop anyone reading the comic.
 			if data, err := readEntry(e, maxInfoBytes); err == nil {
 				b.info, _ = parseInfo(data)

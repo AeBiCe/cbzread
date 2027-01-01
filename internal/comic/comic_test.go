@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 type item struct{ name, data string }
@@ -272,4 +273,23 @@ func FuzzOpen(f *testing.F) {
 			t.Error("read past the last page")
 		}
 	})
+}
+
+// TestManyInfos has the same metadata many times, which takes hardly any space.
+func TestManyInfos(t *testing.T) {
+	items := []item{{"1.jpg", ""}, {"ComicInfo.xml", "<ComicInfo><Title>First</Title></ComicInfo>"}}
+	big := "<ComicInfo><Title>Other</Title>" + strings.Repeat("<a/>", 200_000) + "</ComicInfo>"
+	for range 300 {
+		items = append(items, item{"comicinfo.XML", big})
+	}
+	p := write(t, "x.cbz", zipBytes(t, items...))
+	start := time.Now()
+	b, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if took := time.Since(start); b.Info().Title != "First" || took > time.Second {
+		t.Errorf("got %q in %v", b.Info().Title, took)
+	}
 }
