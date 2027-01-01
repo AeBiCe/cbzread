@@ -16,6 +16,7 @@ import (
 	"gioui.org/widget/material"
 
 	"cbzread/internal/keys"
+	"cbzread/internal/settings"
 )
 
 // menuItem is a line of a menu. Without do, it is the title of those below it.
@@ -115,8 +116,8 @@ func (a *App) layoutMenu(gtx layout.Context) {
 	for len(m.clicks) < len(items) {
 		m.clicks = append(m.clicks, new(gesture.Click))
 	}
-	line, pad, top := gtx.Dp(30), gtx.Dp(6), gtx.Dp(50)
-	w := min(gtx.Dp(290), view.X)
+	line, pad, top := textDp(gtx, 30), gtx.Dp(6), gtx.Dp(26)+textDp(gtx, 24)
+	w := min(textDp(gtx, 290), view.X)
 	h := min(len(items)*line+2*pad, view.Y-top-pad)
 	if h <= 2*pad {
 		return
@@ -204,6 +205,15 @@ func (a *App) mainMenu() []menuItem {
 	case viewLibrary:
 		add(true, "Look for changes", keys.Refresh, press(&a.refreshing))
 		add(a.host.Choose != nil, "Open…", keys.Open, a.pickFile)
+		add(a.lib.Keep, "Add this folder to the library", "", a.keepShown)
+		if len(a.library) > 1 {
+			all = append(all, menuItem{label: "Order of the series"})
+			for i, label := range sortNames {
+				by := settings.Sorts[i]
+				all = append(all, menuItem{label: label, active: a.sortBy() == by, do: func() { a.setSort(by) }})
+			}
+			all = append(all, menuItem{label: "Only unread", active: a.unreadOnly(), do: func() { a.setUnreadOnly(!a.unreadOnly()) }})
+		}
 	case viewServer:
 		s := a.servers[a.source]
 		if len(s.folders) == 0 {

@@ -95,3 +95,19 @@ func fourCorners(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
 		}
 	}
 }
+
+// drawPin is the sign for a page that the user pinned.
+func drawPin(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
+	mid, w := (r.Min.X+r.Max.X)/2, gtx.Dp(1)
+	head := image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+r.Dx())
+	fillShape(gtx, clip.Ellipse(head).Op(gtx.Ops), c)
+	fillRect(gtx, image.Rect(mid-w, head.Max.Y, mid+w, r.Max.Y), c)
+}
+
+// drawFolder is the sign for opening a comic or a folder.
+func drawFolder(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
+	w := float32(gtx.Dp(2)) * 0.8
+	x0, x1, y0, y1 := float32(r.Min.X), float32(r.Max.X), float32(r.Min.Y+gtx.Dp(2)), float32(r.Max.Y-gtx.Dp(1))
+	step := float32(gtx.Dp(2))
+	line(gtx, c, w, f32.Pt(x0, y0), f32.Pt(x0+3*step, y0), f32.Pt(x0+4*step, y0+step), f32.Pt(x1, y0+step), f32.Pt(x1, y1), f32.Pt(x0, y1), f32.Pt(x0, y0-w/2))
+}

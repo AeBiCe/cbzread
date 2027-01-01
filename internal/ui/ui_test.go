@@ -76,15 +76,21 @@ type driver struct {
 }
 
 func newDriver(t *testing.T, roots ...string) *driver {
+	return newDriverWith(t, func(h Host) Host { return h }, roots...)
+}
+
+// newDriverWith lets the test change the host before the UI uses it.
+func newDriverWith(t *testing.T, change func(Host) Host, roots ...string) *driver {
 	store, err := progress.Open(filepath.Join(t.TempDir(), "progress.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := &driver{t: t, size: image.Pt(1100, 800), now: time.Now()}
-	d.a = New(roots, "Nothing here.", store, Host{
+	d.a = New(roots, store, change(Host{
 		Invalidate: func() {}, SetTitle: func(string) {},
 		ToggleFullscreen: func() { d.full++ }, Quit: func() { d.quit++ },
-	})
+	}))
+	d.a.changeView(func(v *progress.View) { v.Explained = []string{"blur"} })
 	d.a.find = nil // It is slow, and tests that need it have their own.
 	t.Cleanup(d.a.Close)
 	return d
@@ -201,7 +207,7 @@ func (d *driver) tap(b *button) {
 	d.still = true
 	defer func() { d.still = false }()
 	w, h := float32(d.size.X), float32(d.size.Y)
-	for _, rows := range [][2]float32{{26, 27}, {h - 200, h}, {8, h}} {
+	for _, rows := range [][2]float32{{26, 27}, {h/2 - 50, h/2 + 110}, {h - 200, h}, {8, h}} {
 		for y := rows[0]; y < rows[1]; y += 14 {
 			for x := w - 8; x > 0; x -= 12 {
 				if try(x, y) {
@@ -376,16 +382,12 @@ func TestBrowsing(t *testing.T) {
 	d.want("back to the library", viewLibrary, 0)
 
 	d.press(key.NameRightArrow, key.NameReturn)
-	d.want("series with one comic", viewSeries, 0)
-	button(issues, "Read")
-	d.press(key.NameReturn)
-	d.want("no metadata", viewComic, 0)
+	d.want("series with one comic", viewComic, 0)
 	d.shot("comic-plain")
-	d.press(key.NameEscape, key.NameEscape, key.NameEnd, key.NameReturn)
-	d.want("series of a broken comic", viewSeries, 0)
-	button(issues, "")
-	d.press(key.NameReturn)
-	d.want("broken comic", viewSeries, 0)
+	d.press(key.NameEscape)
+	d.want("and straight back", viewLibrary, 0)
+	d.press(key.NameEnd, key.NameReturn)
+	d.want("broken comic", viewLibrary, 0)
 	if d.a.notice.text == "" {
 		t.Error("no message for a broken comic")
 	}
@@ -421,7 +423,7 @@ func TestSearch(t *testing.T) {
 	shown("One-shot")
 	d.shot("search")
 	d.press(key.NameReturn)
-	d.want("Enter opens the match", viewSeries, 0)
+	d.want("Enter opens the match", viewComic, 0)
 	if got := d.a.library[d.a.series].Name; got != "One-shot" {
 		t.Errorf("opened %q", got)
 	}
@@ -594,7 +596,7 @@ func TestOpenFile(t *testing.T) {
 	open := func(root string) *driver {
 		again := newDriver(t, root)
 		again.a.Close()
-		again.a = New([]string{root}, "", d.a.progress, d.a.host)
+		again.a = New([]string{root}, d.a.progress, d.a.host)
 		t.Cleanup(again.a.Close)
 		again.settle()
 		return again
@@ -885,7 +887,7 @@ func TestCoverSize(t *testing.T) {
 	}
 	d.press(key.NameHome)
 	d.click(550, 300)
-	d.want("click", viewSeries, 0)
+	d.want("click", viewComic, 0)
 	// The other grids keep their size.
 	if d.a.issues.grid.level != 0 {
 		t.Error("the issues changed size too")
@@ -1132,7 +1134,7 @@ func TestProblems(t *testing.T) {
 	}
 	// They stay away the next time, unless there is a new one.
 	again := &driver{t: t, size: d.size, now: d.now}
-	again.a = New([]string{missing, filepath.Join(dir, "new")}, "", d.a.progress, d.a.host)
+	again.a = New([]string{missing, filepath.Join(dir, "new")}, d.a.progress, d.a.host)
 	defer again.a.Close()
 	again.settle()
 	if p := again.a.problems; len(p) != 1 || !strings.Contains(p[0].text, "new") {

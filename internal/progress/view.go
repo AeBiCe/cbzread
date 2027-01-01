@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"cbzread/internal/settings"
+	"cbzread/internal/theme"
 )
 
 // SeriesView is how the user wants to read one series, where that differs from the
@@ -26,6 +27,11 @@ type View struct {
 	Tab string `json:"tab,omitempty"`
 	// Dismissed has the problems that the user does not want to see again.
 	Dismissed []string `json:"dismissed,omitempty"`
+	// Scheme has the colors of the theme, if that was chosen from those of tinty or
+	// from a file.
+	Scheme *theme.Palette `json:"scheme,omitempty"`
+	// Explained has the things that the user was told once.
+	Explained []string `json:"explained,omitempty"`
 	// Series has those with settings of their own, the one used last first.
 	Series []SeriesView `json:"series,omitempty"`
 }

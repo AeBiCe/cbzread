@@ -18,9 +18,37 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"cbzread/internal/comic"
 	"cbzread/internal/keys"
+	"cbzread/internal/progress"
 	"cbzread/internal/settings"
 )
+
+// PickKind is what the user should pick.
+type PickKind int
+
+const (
+	PickAny    PickKind = iota // a comic or a folder, to open it
+	PickFolder                 // one for the library
+	PickScheme                 // a file with colors
+)
+
+// Title is that of the window.
+func (k PickKind) Title() string {
+	return [...]string{"Open a comic or a folder", "Add a folder to the library", "Choose a color scheme"}[k]
+}
+
+// Takes reports whether a file can be picked.
+func (k PickKind) Takes(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch k {
+	case PickAny:
+		return ext == ".cbz"
+	case PickScheme:
+		return ext == ".yaml" || ext == ".yml"
+	}
+	return false
+}
 
 // Picker lets the user choose a comic or a folder. The desktop's own dialog can
 // only offer one or the other. It must be used from one goroutine.
@@ -30,6 +58,7 @@ type Picker struct {
 	invalidate func()
 	done       func(path string)
 
+	kind     PickKind
 	dir      string
 	version  int // changes with dir
 	all      []pickable
@@ -45,6 +74,7 @@ type Picker struct {
 	open     button
 	cancel   button
 	finished bool
+	scale    float32 // of the text
 
 	mu    sync.Mutex // guards inbox
 	inbox []func()
@@ -63,11 +93,12 @@ type shortcut struct {
 // NewPicker starts in the folder start. Besides the user's home, folders are
 // offered to go to directly. Once the user has chosen, done is called with the
 // path, or with nothing if they changed their mind.
-func NewPicker(start string, folders []string, invalidate func(), done func(string)) *Picker {
+func NewPicker(kind PickKind, start string, folders []string, invalidate func(), done func(string)) *Picker {
 	th := material.NewTheme()
 	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
 	p := &Picker{
-		th: th, in: keyInput{keys: keys.NewMap()}, invalidate: invalidate, done: done, filter: newSearch(),
+		scale: 1,
+		kind:  kind, th: th, in: keyInput{keys: keys.NewMap()}, invalidate: invalidate, done: done, filter: newSearch(),
 		up: button{label: "Up"}, open: button{primary: true, small: true}, cancel: button{label: "Cancel"},
 	}
 	darkColors.use(th)
@@ -78,6 +109,9 @@ func NewPicker(start string, folders []string, invalidate func(), done func(stri
 		}
 	}
 	add("Home", home)
+	if kind == PickScheme {
+		folders = nil
+	}
 	for _, f := range folders[:min(len(folders), 4)] {
 		add(filepath.Base(f), f)
 	}
@@ -90,9 +124,10 @@ func NewPicker(start string, folders []string, invalidate func(), done func(stri
 }
 
 // Configure sets the keys and the theme. It must be called before Layout.
-func (p *Picker) Configure(config, stored settings.Settings, schemes Schemes) {
+func (p *Picker) Configure(config settings.Settings, stored progress.View, schemes Schemes) {
 	p.in.keys = keys.NewMap(config.Keys, stored.Keys)
-	s := config.Over(stored)
+	s := config.Over(stored.Settings)
+	schemes.Chosen, schemes.name, p.scale = stored.Scheme, config.Theme, textScale(s.TextSize)
 	schemes.colors(s.Theme).use(p.th)
 	useCorners(s.RoundedCorners)
 }
@@ -111,9 +146,9 @@ func (p *Picker) show(dir string) {
 	p.all, p.shown, p.comics, p.err, p.loading = nil, nil, 0, nil, true
 	p.grid = grid{list: widget.List{List: layout.List{Axis: layout.Vertical}}, width: 1e5, height: 36}
 	p.filter.SetText("")
-	version := p.version
+	version, kind := p.version, p.kind
 	go func() {
-		all, err := listFolder(dir)
+		all, err := listFolder(dir, kind)
 		p.mu.Lock()
 		p.inbox = append(p.inbox, func() {
 			if p.version != version {
@@ -137,8 +172,9 @@ func (p *Picker) show(dir string) {
 	}()
 }
 
-// listFolder returns the folders and comics in a folder, apart from hidden ones.
-func listFolder(dir string) ([]pickable, error) {
+// listFolder returns the folders and files to pick in a folder, apart from hidden
+// ones.
+func listFolder(dir string, kind PickKind) ([]pickable, error) {
 	entries, err := os.ReadDir(dir)
 	var all []pickable
 	for _, e := range entries {
@@ -151,7 +187,8 @@ func listFolder(dir string) ([]pickable, error) {
 			info, err := os.Stat(filepath.Join(dir, name))
 			folder = err == nil && info.IsDir()
 		}
-		if folder || strings.EqualFold(filepath.Ext(name), ".cbz") {
+		// The comics in a folder show that it is the right one.
+		if folder || kind.Takes(name) || (kind == PickFolder && PickAny.Takes(name)) {
 			all = append(all, pickable{name, folder})
 		}
 	}
@@ -162,7 +199,10 @@ func listFolder(dir string) ([]pickable, error) {
 			}
 			return 1
 		}
-		return strings.Compare(strings.ToLower(x.name), strings.ToLower(y.name))
+		if comic.Less(x.name, y.name) {
+			return -1
+		}
+		return 1
 	})
 	if len(entries) > 0 {
 		err = nil // Better a part than nothing.
@@ -205,7 +245,7 @@ func (p *Picker) enter(i int) {
 	e := p.all[p.shown[i]]
 	if path := filepath.Join(p.dir, e.name); e.folder {
 		p.show(path)
-	} else {
+	} else if p.kind.Takes(path) {
 		p.finish(path)
 	}
 }
@@ -235,7 +275,7 @@ func (p *Picker) keys(gtx layout.Context) (typing bool) {
 		case p.typedPath() == "":
 			p.enter(p.grid.selected)
 		default:
-			if path := p.typedPath(); strings.EqualFold(filepath.Ext(path), ".cbz") {
+			if path := p.typedPath(); p.kind.Takes(path) {
 				p.finish(path)
 			} else {
 				p.show(path)
@@ -263,7 +303,9 @@ func (p *Picker) keys(gtx layout.Context) (typing bool) {
 		case keys.Back, keys.Quit:
 			p.finish("")
 		case keys.Open:
-			p.finish(p.dir)
+			if p.kind != PickScheme {
+				p.finish(p.dir)
+			}
 		case keys.Left:
 			p.goUp()
 		case keys.Right:
@@ -283,6 +325,8 @@ func (p *Picker) Layout(gtx layout.Context) {
 	for _, f := range inbox {
 		f()
 	}
+	gtx.Metric.PxPerSp *= p.scale
+	tipKeys = p.in.keys
 	typing := p.keys(gtx)
 	for {
 		e, ok := p.filter.Update(gtx)
@@ -319,8 +363,16 @@ func (p *Picker) Layout(gtx layout.Context) {
 		return searchBar(gtx, p.th, &p.filter, "Filter, or type a path", typing)
 	}))
 	p.open.label = "Open this folder"
+	if p.kind == PickFolder {
+		p.open.label = "Add this folder"
+	}
 	if p.comics > 0 {
 		p.open.label += " (" + count(p.comics, "comic") + ")"
+	}
+	last := row(&p.open)
+	if p.kind == PickScheme {
+		last = layout.Rigid(layout.Spacer{}.Layout)
+		p.open.clicked = false
 	}
 	opened := -1
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -340,6 +392,9 @@ func (p *Picker) Layout(gtx layout.Context) {
 				msg = fmt.Sprintf("Cannot look into this folder: %v", p.err)
 			case len(p.all) == 0:
 				msg = "There are no folders or CBZ files here."
+				if p.kind == PickScheme {
+					msg = "There are no folders or YAML files here."
+				}
 			case len(p.shown) == 0:
 				msg = "Nothing matches the filter."
 			}
@@ -355,14 +410,20 @@ func (p *Picker) Layout(gtx layout.Context) {
 			return size
 		}),
 		bar(true, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			hint := "Click a comic to open it"
-			if all := p.in.keys.Keys(keys.Open); len(all) > 0 {
-				hint += ", or press " + shown(all[0]) + " for this folder"
+			hint, here := "Click a comic to open it", ", or press %s for this folder"
+			switch p.kind {
+			case PickFolder:
+				hint, here = "Go to the folder with your comics", ", and press %s to add it"
+			case PickScheme:
+				hint, here = "Click a base16 or base24 scheme to use it", ""
+			}
+			if all := p.in.keys.Keys(keys.Open); len(all) > 0 && here != "" {
+				hint += fmt.Sprintf(here, shown(all[0]))
 			}
 			l := material.Label(p.th, 12, hint)
 			l.Color = colDim
 			return l.Layout(gtx)
-		}), row(&p.cancel), row(&p.open)),
+		}), row(&p.cancel), last),
 	)
 	switch {
 	case p.up.clicked:

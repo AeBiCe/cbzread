@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"image"
+	"slices"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -16,6 +17,7 @@ import (
 	"cbzread/internal/comic"
 	"cbzread/internal/keys"
 	"cbzread/internal/pix"
+	"cbzread/internal/progress"
 )
 
 // detail is the page for a series or a comic. The top half of the window shows
@@ -49,7 +51,13 @@ type detailText struct {
 // or -1.
 func (a *App) layoutDetail(gtx layout.Context, d *detail, text detailText,
 	cover func(box image.Point) (*pix.Image, error), n int, cell func(gtx layout.Context, i int)) int {
-	half := gtx.Constraints.Max.Y / 2
+	half, across := gtx.Constraints.Max.Y/2, 2
+	if gtx.Constraints.Max.Y < gtx.Dp(620) {
+		half = gtx.Constraints.Max.Y * 11 / 20 // The cover gets less, and what is below more.
+	}
+	if gtx.Constraints.Max.X < gtx.Dp(620) {
+		across = 3
+	}
 	open := -1
 	a.withHeader(gtx, "", text.status, []*button{&a.back}, text.buttons, func(gtx layout.Context) {
 		view := gtx.Constraints.Max
@@ -57,7 +65,7 @@ func (a *App) layoutDetail(gtx layout.Context, d *detail, text detailText,
 		top := max(view.Y-half, 0)
 		pad := gtx.Dp(16)
 
-		if area := image.Rect(pad, 0, view.X/2-pad, top-pad); !area.Empty() {
+		if area := image.Rect(pad, 0, view.X/across-pad, top-pad); !area.Empty() {
 			img, err := cover(area.Size())
 			if img != nil {
 				drawCover(gtx, img, area)
@@ -68,7 +76,7 @@ func (a *App) layoutDetail(gtx layout.Context, d *detail, text detailText,
 		// The text ends where the grid's last column does, apart from a margin
 		// for the scroll bar.
 		_, _, left := d.grid.columns(gtx)
-		if area := image.Rect(view.X/2+pad, 0, view.X-left, top-pad); !area.Empty() {
+		if area := image.Rect(view.X/across+pad, 0, view.X-max(left, gtx.Dp(8)), top-pad); !area.Empty() {
 			within(gtx, area, func(gtx layout.Context) { a.layoutText(gtx, d, text) })
 		}
 		within(gtx, image.Rect(0, top, view.X, view.Y), func(gtx layout.Context) {
@@ -230,7 +238,8 @@ func (a *App) layoutSeries(gtx layout.Context) {
 		return img, err
 	}, len(s.Issues), func(gtx layout.Context, i int) {
 		e := s.Issues[i]
-		a.comicThumb(gtx, e, e.Info.IssueName(), readStatus(a.readState(e), e.Pages))
+		state := a.readState(e)
+		a.comicThumb(gtx, e, e.Info.IssueName(), readStatus(state, e.Pages), state.part(e.Pages))
 	})
 	switch {
 	case open >= 0:
@@ -252,6 +261,17 @@ type reading struct {
 	readable bool
 	page     int // the last one read, or -1
 	finished bool
+}
+
+// part is how much of a comic with so many pages has been read, from 0 to 1.
+func (r reading) part(pages int) float32 {
+	switch {
+	case r.finished:
+		return 1
+	case r.page < 0 || pages == 0:
+		return 0
+	}
+	return float32(r.page+1) / float32(pages)
 }
 
 func (a *App) readState(e comic.Entry) reading {
@@ -376,6 +396,17 @@ func readCount(read, all int) string {
 	return fmt.Sprintf("%d of %d issues read", read, all)
 }
 
+// explainBlur says once why pages are blurred, since that can look broken.
+func (a *App) explainBlur() {
+	const name = "blur"
+	if !a.Blur || a.prefs.config.BlurThumbnails != nil || a.notice.text != "" || a.book.PageCount() < max(a.saved, 0)+2 ||
+		slices.Contains(a.progress.View().Explained, name) {
+		return
+	}
+	a.changeView(func(v *progress.View) { v.Explained = append(slices.Clone(v.Explained), name) })
+	a.offer("Pages that you have not read are blurred, to give nothing away", "Show them", func() { a.setBlur(false) })
+}
+
 func (a *App) layoutComic(gtx layout.Context) {
 	for {
 		action, ok := a.in.next(gtx, keys.Blur, keys.Mark, keys.Continue)
@@ -393,6 +424,7 @@ func (a *App) layoutComic(gtx layout.Context) {
 		a.Blur = !a.Blur
 	}
 	b := a.book
+	a.explainBlur()
 	if a.mark.clicked {
 		a.mark.clicked = false
 		b.mark(!a.finished())
@@ -403,6 +435,12 @@ func (a *App) layoutComic(gtx layout.Context) {
 		title: info.Name(), lines: info.Details(), summary: info.Summary,
 		action: "Read", status: count(b.PageCount(), "page"),
 		buttons: []*button{&a.mark},
+	}
+	if b.parent != "" { // It is all that there is of a series.
+		if text.title != b.parent {
+			text.lines = append([]string{text.title}, text.lines...)
+		}
+		text.title, text.summary = b.parent, cmp.Or(text.summary, b.summary)
 	}
 	if a.saved >= 0 {
 		text.action = fmt.Sprintf("Continue from page %d", a.saved+1)
@@ -422,7 +460,8 @@ func (a *App) layoutComic(gtx layout.Context) {
 		}
 		var img *pix.Image
 		var err error
-		blurred := a.Blur && i > a.saved // Pages read before are no secret.
+		// Pages read before are no secret, and the first is shown above.
+		blurred := a.Blur && i > max(a.saved, 0)
 		if !blurred || (a.SharpOnHover && a.pages.grid.clicks[i].Hovered()) {
 			img, err = get(pix.Thumb)
 		}

@@ -21,7 +21,7 @@ func rgb(c uint32) color.NRGBA {
 
 var (
 	darkColors = colors{
-		bg: rgb(0x18181b), panel: rgb(0x27272a), hover: rgb(0x3f3f46), title: rgb(0xffffff), text: rgb(0xe4e4e7), dim: rgb(0xa1a1aa),
+		bg: rgb(0x18181b), panel: rgb(0x27272a), hover: rgb(0x37373d), title: rgb(0xffffff), text: rgb(0xe4e4e7), dim: rgb(0xa1a1aa),
 		accent: rgb(0xf59e0b), accentHover: rgb(0xfbbf24), onAccent: rgb(0x18181b),
 	}
 	lightColors = colors{
@@ -60,7 +60,7 @@ func fromScheme(p theme.Palette) colors {
 	far := better(c.bg, black, white)
 	c.text = readable(base(5), c.bg, far, 7)
 	c.title = c.text
-	c.dim = readable(base(4), c.bg, c.text, 4.5)
+	c.dim = readable(readable(base(4), c.bg, c.text, 4.5), c.hover, far, 4.5)
 	c.accent = readable(base(13), c.bg, c.text, 3)
 	c.accentHover = mix(c.accent, c.text, 0.25)
 	if c.onAccent = better(c.accent, c.bg, c.text); contrast(c.accent, c.onAccent) < 4.5 {
@@ -100,10 +100,13 @@ func contrast(a, b color.NRGBA) float64 {
 	return max(x, y) / min(x, y)
 }
 
-// Schemes are the color schemes to choose from. Either may be nil.
+// Schemes are the color schemes to choose from. Any may be nil.
 type Schemes struct {
 	Tinty  *theme.Palette // what tinty applied last
 	Config *theme.Palette // the one named in the config file
+	Chosen *theme.Palette // the one that the user chose in the program
+
+	name string // what the config file calls its theme
 }
 
 // colors returns those of a theme. What is not available looks as by default.
@@ -113,8 +116,11 @@ func (s Schemes) colors(name string) colors {
 		return lightColors
 	case name == "tinty" && s.Tinty != nil:
 		return fromScheme(*s.Tinty)
-	case name != "" && name != "default" && name != "tinty" && s.Config != nil:
+	case name == "" || name == "default" || name == "tinty":
+	case name == s.name && s.Config != nil:
 		return fromScheme(*s.Config)
+	case s.Chosen != nil:
+		return fromScheme(*s.Chosen)
 	}
 	return darkColors
 }

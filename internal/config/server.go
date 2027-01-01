@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -17,22 +16,23 @@ type Server struct {
 	Name string `json:"name"`
 	// URL is the address of the catalog. It may contain a key, or a user name
 	// and password as in https://user:password@host/, so it is a secret.
-	URL string `json:"url"`
+	URL string `json:"url,omitempty"`
 	// URLCommand is a program and its arguments that prints the URL, for those
 	// who keep it in a password manager. No shell is involved.
-	URLCommand []string `json:"url_command"`
+	URLCommand []string `json:"url_command,omitempty"`
 	// AllowHTTP permits a connection that others on the network can read.
-	AllowHTTP bool `json:"allow_http"`
+	AllowHTTP bool `json:"allow_http,omitempty"`
 }
 
-func (s Server) check(mode fs.FileMode) error {
+// Check reports mistakes.
+func (s Server) Check() error {
 	switch {
 	case s.Name == "":
 		return errors.New(`every server needs a "name"`)
 	case (s.URL == "") == (len(s.URLCommand) == 0):
 		return fmt.Errorf(`server %q needs either a "url" or a "url_command"`, s.Name)
-	case s.URL != "" && mode.Perm()&0o077 != 0:
-		return fmt.Errorf(`the "url" of server %q is a secret, but others can read this file; run chmod 600 on it, or use "url_command"`, s.Name)
+	case strings.EqualFold(s.Name, "local"):
+		return errors.New(`a server cannot be called "local"`)
 	}
 	return nil
 }

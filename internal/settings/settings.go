@@ -19,6 +19,10 @@ type Settings struct {
 	// BubbleOrder is one of Orders.
 	BubbleOrder string `json:"bubble_order,omitempty"`
 	CoverSize   *int   `json:"cover_size,omitempty"` // steps from the normal size
+	TextSize    *int   `json:"text_size,omitempty"`  // in percent
+	Sort        string `json:"sort,omitempty"`       // one of Sorts
+	// UnreadOnly leaves out the series that are finished.
+	UnreadOnly *bool `json:"unread_only,omitempty"`
 	// BlurThumbnails hides what happens on the unread pages shown on a comic's
 	// own page. It is on unless turned off.
 	BlurThumbnails *bool `json:"blur_thumbnails,omitempty"`
@@ -46,11 +50,15 @@ type Pin struct {
 	Page string `json:"page"`
 }
 
+const MinTextSize, MaxTextSize = 80, 200
+
 const MinCoverSize, MaxCoverSize = -2, 5 // about 100 to 490 dp wide
 
 var (
 	Modes = []string{"one-page", "two-pages", "webtoon"}
 	Fits  = []string{"page", "width", "height"}
+	// Sorts are the orders of the series in the library.
+	Sorts = []string{"name", "last-read", "added"}
 	// Orders are for speech bubbles. The first asks the comic.
 	Orders = []string{"auto", "left-to-right", "right-to-left"}
 )
@@ -63,11 +71,14 @@ func (s Settings) Check() error {
 		}
 		return fmt.Errorf(`%q must be one of "%s"`, name, strings.Join(all, `", "`))
 	}
-	if err := cmp.Or(oneOf("reading_mode", s.ReadingMode, Modes), oneOf("fit", s.Fit, Fits), oneOf("bubble_order", s.BubbleOrder, Orders), s.Keys.Check()); err != nil {
+	if err := cmp.Or(oneOf("reading_mode", s.ReadingMode, Modes), oneOf("fit", s.Fit, Fits), oneOf("sort", s.Sort, Sorts), oneOf("bubble_order", s.BubbleOrder, Orders), s.Keys.Check()); err != nil {
 		return err
 	}
 	if n := s.CoverSize; n != nil && (*n < MinCoverSize || *n > MaxCoverSize) {
 		return fmt.Errorf(`"cover_size" must be from %d to %d`, MinCoverSize, MaxCoverSize)
+	}
+	if n := s.TextSize; n != nil && (*n < MinTextSize || *n > MaxTextSize) {
+		return fmt.Errorf(`"text_size" must be from %d to %d`, MinTextSize, MaxTextSize)
 	}
 	for _, p := range s.Pins {
 		if p.Server == "" || p.Title == "" || p.Page == "" {
@@ -89,6 +100,10 @@ func (s Settings) Over(below Settings) Settings {
 		Fit:            cmp.Or(s.Fit, below.Fit),
 		BubbleOrder:    cmp.Or(s.BubbleOrder, below.BubbleOrder),
 		CoverSize:      cmp.Or(s.CoverSize, below.CoverSize),
+		TextSize:       cmp.Or(s.TextSize, below.TextSize),
+		Sort:           cmp.Or(s.Sort, below.Sort),
+		UnreadOnly:     cmp.Or(s.UnreadOnly, below.UnreadOnly),
+		StartTab:       cmp.Or(s.StartTab, below.StartTab),
 		BlurThumbnails: cmp.Or(s.BlurThumbnails, below.BlurThumbnails),
 		SharpOnHover:   cmp.Or(s.SharpOnHover, below.SharpOnHover),
 		Theme:          cmp.Or(s.Theme, below.Theme),

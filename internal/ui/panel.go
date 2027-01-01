@@ -36,6 +36,7 @@ const (
 const (
 	lookTab = iota
 	readingTab
+	libraryTab
 	keysTab
 	settingsTabs
 )
@@ -62,11 +63,18 @@ type panel struct {
 	pair     bool        // and the one after that
 	first    keys.Chord
 	message  string
+
+	// What the user is typing: a new name for the pin with this ID, or a filter for
+	// the color schemes.
+	field   widget.Editor
+	renamed string
+	schemes []string // to choose from; nil if the user is not
 }
 
 func (a *App) openPanel(kind panelKind) {
 	a.panel = panel{
-		tabs: [settingsTabs]button{{label: "Look"}, {label: "Reading"}, {label: "Keys"}}, tab: a.panel.tab, group: a.panel.group,
+		field: newSearch(),
+		tabs:  [settingsTabs]button{{label: "Look"}, {label: "Reading"}, {label: "Library"}, {label: "Keys"}}, tab: a.panel.tab, group: a.panel.group,
 		hovers: map[int]*gesture.Hover{},
 		kind:   kind, list: widget.List{List: layout.List{Axis: layout.Vertical}}, clicks: map[[2]int]*gesture.Click{},
 		close: button{label: "Close"}, reset: button{label: "Reset all keys"}, other: button{label: "Settings"},
@@ -81,6 +89,7 @@ func (a *App) openPanel(kind panelKind) {
 func (a *App) showSettings(tab, group int) {
 	p := &a.panel
 	p.tab, p.group, p.row, p.col = tab, group, 0, 0
+	p.renamed, p.schemes = "", nil
 	a.ask("", false)
 	p.list.Position = layout.Position{BeforeEnd: true}
 	clear(p.clicks)
@@ -163,6 +172,9 @@ func (a *App) panelKeys(gtx layout.Context) {
 	p := &a.panel
 	if p.asking != "" {
 		a.askKey(gtx)
+		return
+	}
+	if a.panelField(gtx) {
 		return
 	}
 	do := func(action keys.Action) {
@@ -370,21 +382,36 @@ type chip struct {
 	remove func() // if set, there is a × to do this, and do is not used
 }
 
+// run does what the chip is for.
+func (c chip) run() {
+	if c.remove != nil {
+		c.remove()
+	} else if c.do != nil {
+		c.do()
+	}
+}
+
 type settingsRow struct {
 	title string
 	note  string
 	chips []chip
+	field string // if set, the text field is there instead, with this hint
 }
 
 const configNote = "Set in config.json, so changes last until you quit"
 
-// settingsRows returns those of the open tab. Each has at least one chip.
+// settingsRows returns those of the open tab.
 func (a *App) settingsRows() []settingsRow {
+	if a.panel.schemes != nil {
+		return a.schemeRows()
+	}
 	switch a.panel.tab {
 	case lookTab:
 		return a.lookRows()
 	case readingTab:
 		return a.readingRows()
+	case libraryTab:
+		return a.libraryRows()
 	}
 	return a.keyRows()
 }
@@ -408,31 +435,48 @@ func (a *App) lookRows() []settingsRow {
 	theme := func(label, name string) chip {
 		return chip{label: label, active: s.Theme == name || (s.Theme == "" && name == "default"), do: func() { a.setTheme(name) }}
 	}
-	themes := []chip{theme("Default", "default"), theme("Light", "light")}
+	themes := []chip{theme("Dark", "default"), theme("Light", "light")}
 	if t := s.schemes.Tinty; t != nil {
 		themes = append(themes, theme("Follow tinty: "+t.Name, "tinty"))
 	}
 	if t := s.schemes.Config; t != nil {
 		themes = append(themes, theme(t.Name, s.config.Theme))
 	}
-	rows := []settingsRow{
-		{"Theme", setNote(s.config.Theme != "", ""), themes},
-		{"Size of the covers", setNote(s.config.CoverSize != nil, ""), []chip{
-			{label: "Smaller", active: size < 0, do: func() { a.setCoverSize(size - 1) }},
-			{label: "Normal", active: size == 0, do: func() { a.setCoverSize(0) }},
-			{label: "Larger", active: size > 0, do: func() { a.setCoverSize(size + 1) }},
-		}},
-		{"Rounded corners", setNote(s.config.RoundedCorners != nil, ""), onOff(rounded, a.setRounded)},
+	if t := s.schemes.Chosen; t != nil && s.Theme != "" && s.Theme != s.config.Theme && !slices.Contains([]string{"default", "light", "tinty"}, s.Theme) {
+		themes = append(themes, theme(t.Name, s.Theme))
 	}
-	if len(a.servers) > 0 {
-		var tabs []chip
-		for i := -1; i < len(a.servers); i++ {
-			hidden := a.isHidden(i)
-			tabs = append(tabs, chip{label: a.tab(i).label, active: !hidden, do: func() { a.hideTab(i, !hidden) }})
-		}
-		rows = append(rows, settingsRow{"Tabs at the top", setNote(s.config.HiddenTabs != nil, "Select one to show or hide it"), tabs})
+	if a.lib.Schemes {
+		themes = append(themes, chip{label: "Choose a scheme…", do: a.listSchemes})
 	}
-	return rows
+	if a.host.SchemeFile != nil {
+		themes = append(themes, chip{label: "From a file…", do: a.pickScheme})
+	}
+	percent := int(textScale(s.TextSize)*100 + 0.5)
+	return []settingsRow{
+		{title: "Theme", note: setNote(s.config.Theme != "", ""), chips: themes},
+		{title: "Size of the text", note: setNote(s.config.TextSize != nil, ""), chips: steps(fmt.Sprintf("%d%%", percent), percent != 100,
+			func() { a.setTextSize(percent - 10) }, func() { a.setTextSize(100) }, func() { a.setTextSize(percent + 10) })},
+		{title: "Size of the covers", note: setNote(s.config.CoverSize != nil, ""), chips: steps(sizeName(size), size != 0,
+			func() { a.setCoverSize(size - 1) }, func() { a.setCoverSize(0) }, func() { a.setCoverSize(size + 1) })},
+		{title: "Rounded corners", note: setNote(s.config.RoundedCorners != nil, ""), chips: onOff(rounded, a.setRounded)},
+	}
+}
+
+// steps are for a size: smaller, the one in use, which goes back to normal, and
+// larger.
+func steps(now string, changed bool, less, normal, more func()) []chip {
+	all := []chip{{label: "−", do: less}, {label: now, active: true, do: normal}, {label: "+", do: more}}
+	if changed {
+		all = append(all, chip{label: "Normal", extra: true, do: normal})
+	}
+	return all
+}
+
+func sizeName(steps int) string {
+	if steps == 0 {
+		return "Normal"
+	}
+	return fmt.Sprintf("%+d", steps)
 }
 
 func (a *App) readingRows() []settingsRow {
@@ -445,10 +489,12 @@ func (a *App) readingRows() []settingsRow {
 		fitChips = append(fitChips, chip{label: f.String(), active: a.pageFit() == f, do: func() { a.setFit(f) }})
 	}
 	rows := []settingsRow{
-		{"Pages", setNote(c.ReadingMode != "", "Unless you chose otherwise for a series"), modeChips},
-		{"Size of the pages", setNote(c.Fit != "", "The same goes for this, except for webtoons"), fitChips},
-		{"Blur the thumbnails of unread pages", setNote(c.BlurThumbnails != nil, ""), onOff(a.Blur, a.setBlur)},
-		{"But not the one under the pointer", setNote(c.SharpOnHover != nil, ""), onOff(a.SharpOnHover, a.setSharp)},
+		{title: "Pages", note: setNote(c.ReadingMode != "", "Unless you chose otherwise for a series"), chips: modeChips},
+		{title: "Size of the pages", note: setNote(c.Fit != "", "The same goes for this, except for webtoons"), chips: fitChips},
+		{title: "Blur the thumbnails of unread pages", note: setNote(c.BlurThumbnails != nil, ""), chips: onOff(a.Blur, a.setBlur)},
+	}
+	if a.Blur {
+		rows = append(rows, settingsRow{title: "Show a page clearly when pointing at it", note: setNote(c.SharpOnHover != nil, ""), chips: onOff(a.SharpOnHover, a.setSharp)})
 	}
 	if a.find != nil {
 		var orders []chip
@@ -457,7 +503,7 @@ func (a *App) readingRows() []settingsRow {
 			active := a.prefs.BubbleOrder == order || a.prefs.BubbleOrder == "" && i == 0
 			orders = append(orders, chip{label: label, active: active, do: func() { a.setBubbleOrder(order) }})
 		}
-		rows = append(rows, settingsRow{"Speech bubbles", setNote(c.BubbleOrder != "", "Automatic is left to right, unless the comic says otherwise"), orders})
+		rows = append(rows, settingsRow{title: "Speech bubbles", note: setNote(c.BubbleOrder != "", "Automatic is left to right, unless the comic says otherwise"), chips: orders})
 	}
 	return rows
 }
@@ -472,7 +518,7 @@ func (a *App) keyRows() []settingsRow {
 			p.col = i
 		}})
 	}
-	rows := []settingsRow{{"Keys for", "Point at a row to add one", groups}}
+	rows := []settingsRow{{title: "Keys for", note: "Point at a row to add one", chips: groups}}
 	for _, i := range keys.Groups[p.group].Actions {
 		_, set := a.prefs.config.Keys[string(i.Action)]
 		row := settingsRow{title: i.Text, note: setNote(set, "")}
@@ -520,15 +566,14 @@ func (a *App) moveInSettings(action keys.Action) {
 	case keys.Right:
 		p.col++
 	case keys.Select:
-		chips := rows[p.row].chips
-		if c := chips[min(p.col, len(chips)-1)]; c.remove != nil {
-			c.remove()
-		} else {
-			c.do()
+		if chips := rows[p.row].chips; len(chips) > 0 {
+			chips[min(p.col, len(chips)-1)].run()
 		}
 		a.host.Invalidate()
+		rows = a.settingsRows()
+		move(0)
 	}
-	p.col = min(p.col, len(rows[p.row].chips)-1)
+	p.col = max(min(p.col, len(rows[p.row].chips)-1), 0)
 	p.reveal = true
 }
 
@@ -619,7 +664,18 @@ func (a *App) layoutSettingsRow(gtx layout.Context, i int, r settingsRow, on boo
 	right := gtx
 	right.Constraints = layout.Constraints{Max: image.Pt(max(width-x0, 1), gtx.Constraints.Max.Y)}
 	at := op.Offset(image.Pt(x0, 0)).Push(gtx.Ops)
-	h := a.layoutChips(right, i, r.chips, on, do)
+	h := 0
+	if r.field != "" {
+		right.Constraints.Min.X = min(gtx.Dp(260), right.Constraints.Max.X)
+		right.Constraints.Max.X = right.Constraints.Min.X
+		h = searchBar(right, a.th, &a.panel.field, r.field, gtx.Focused(&a.panel.field)).Size.Y + gtx.Dp(6)
+		right.Constraints = layout.Constraints{Max: image.Pt(max(width-x0, 1), max(gtx.Constraints.Max.Y-h, 0))}
+	}
+	if len(r.chips) > 0 {
+		below := op.Offset(image.Pt(0, h)).Push(gtx.Ops)
+		h += a.layoutChips(right, i, r.chips, on, do)
+		below.Pop()
+	}
 	at.Pop()
 	return layout.Dimensions{Size: image.Pt(width, max(label.Size.Y, h))}
 }

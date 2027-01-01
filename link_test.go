@@ -4,15 +4,22 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"cbzread/internal/config"
+	"cbzread/internal/sandbox"
 	"cbzread/internal/theme"
+	"cbzread/internal/ui"
 )
 
 func TestLink(t *testing.T) {
@@ -20,15 +27,16 @@ func TestLink(t *testing.T) {
 	release := make(chan bool)
 	chosen := make(chan bool, 4)
 	tinty := make(chan theme.Palette)
-	go serve(parent, setup{Roots: []string{"/a"}, Progress: "/p"}, func(i int) (string, error) {
-		if i != 1 {
-			return "", errors.New("there is no such server")
+	go serve(parent, setup{Roots: []string{"/a"}, Progress: "/p"}, func(r request) (reply, error) {
+		if r.Do == doOpen {
+			chosen <- true
+			<-release
+			return reply{}, errors.New("no picker")
 		}
-		return "https://x", nil
-	}, func() error {
-		chosen <- true
-		<-release
-		return errors.New("no picker")
+		if r.Index != 1 {
+			return reply{}, errors.New("there is no such server")
+		}
+		return reply{Address: "https://x"}, nil
 	}, tinty)
 	applied := make(chan string, 1)
 	l, s, err := newLink(reader, func(p theme.Palette) { applied <- p.Name })
@@ -36,33 +44,33 @@ func TestLink(t *testing.T) {
 		t.Fatalf("%+v, %v", s, err)
 	}
 	first := make(chan error)
-	go func() { _, err := l.ask(request{}); first <- err }()
+	go func() { _, err := l.ask(request{Do: doOpen}); first <- err }()
 	<-chosen
 	// Nothing else has to wait for the picker, and there is only one.
 	tinty <- theme.Palette{Name: "Nord"}
 	if name := <-applied; name != "Nord" {
 		t.Error(name)
 	}
-	if a, err := l.ask(request{Address: true, Server: 1}); a != "https://x" || err != nil {
-		t.Errorf("%q, %v", a, err)
+	if a, err := l.ask(request{Do: doAddress, Index: 1}); a.Address != "https://x" || err != nil {
+		t.Errorf("%+v, %v", a, err)
 	}
-	if a, err := l.ask(request{Address: true, Server: 7}); a != "" || err == nil {
-		t.Errorf("%q, %v", a, err)
+	if a, err := l.ask(request{Do: doAddress, Index: 7}); a.Address != "" || err == nil {
+		t.Errorf("%+v, %v", a, err)
 	}
-	if _, err := l.ask(request{}); err != nil || len(chosen) != 0 {
+	if _, err := l.ask(request{Do: doOpen}); err != nil || len(chosen) != 0 {
 		t.Errorf("a second picker: %v", err)
 	}
 	release <- true
 	if err := <-first; err == nil || err.Error() != "no picker" {
 		t.Error(err)
 	}
-	go func() { _, err := l.ask(request{}); first <- err }()
+	go func() { _, err := l.ask(request{Do: doOpen}); first <- err }()
 	<-chosen
 	parent.Close()
 	if err := <-first; err != errNoParent {
 		t.Errorf("after the parent ended: %v", err)
 	}
-	if _, err := l.ask(request{}); err != errNoParent {
+	if _, err := l.ask(request{Do: doOpen}); err != errNoParent {
 		t.Error(err)
 	}
 	release <- true
@@ -75,15 +83,15 @@ func TestFlood(t *testing.T) {
 	var running, most atomic.Int32
 	ended := make(chan error, 1)
 	go func() {
-		ended <- serve(parent, setup{}, func(int) (string, error) {
+		ended <- serve(parent, setup{}, func(request) (reply, error) {
 			most.Store(max(most.Load(), running.Add(1)))
 			select {} // Never done.
-		}, nil, nil)
+		}, nil)
 	}()
 	json.NewDecoder(reader).Decode(&setup{})
 	reader.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
 	for range 1000 {
-		if _, err := reader.Write([]byte(`{"ID": 1, "Address": true}` + "\n")); err != nil {
+		if _, err := reader.Write([]byte(`{"ID": 1, "Do": "address"}` + "\n")); err != nil {
 			break
 		}
 	}
@@ -94,7 +102,7 @@ func TestFlood(t *testing.T) {
 	// One that never ends.
 	parent, reader = net.Pipe()
 	defer reader.Close()
-	go func() { ended <- serve(parent, setup{}, nil, nil, nil) }()
+	go func() { ended <- serve(parent, setup{}, nil, nil) }()
 	json.NewDecoder(reader).Decode(&setup{})
 	go func() {
 		for {
@@ -138,5 +146,226 @@ func TestRules(t *testing.T) {
 	}
 	if r = rules(exe, setup{}, []config.Server{{URLCommand: []string{"x"}}}); !r.AnyPort {
 		t.Errorf("with a command: %+v", r)
+	}
+}
+
+// testSession has one folder and one server in the config file, and one of each
+// that the user added.
+func testSession(t *testing.T) *session {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	p := &parent{config: filepath.Join(dir, "cbzread", "config.json"), tinty: theme.FindTinty()}
+	p.added = config.AddedPath(p.config)
+	os.MkdirAll(filepath.Dir(p.config), 0o700)
+	os.WriteFile(p.config, []byte(`{"folders": ["/fixed"], "servers": [{"name": "A", "url": "https://a/KEY"}]}`), 0o600)
+	os.WriteFile(p.added, []byte(`{"folders": ["/added"], "servers": [{"name": "B", "url": "https://b/KEY"}]}`), 0o600)
+	return p.load()
+}
+
+func TestLibraryChanges(t *testing.T) {
+	s := testSession(t)
+	if got := s.setup; got.FixedFolders != 1 || !slices.Equal(got.Roots, []string{"/fixed", "/added"}) || len(got.Servers) != 2 || !got.Servers[0].Fixed || got.Servers[1].Fixed {
+		t.Fatalf("%+v", got)
+	}
+	if data, _ := json.Marshal(s.setup); bytes.Contains(data, []byte("KEY")) {
+		t.Errorf("the reader gets an address that it did not ask for: %s", data)
+	}
+	try := func(ok bool, do string, i int) {
+		t.Helper()
+		if _, err := s.do(request{Do: do, Index: i}); (err == nil) != ok {
+			t.Errorf("%s %d: %v", do, i, err)
+		}
+	}
+	// What is in the config file stays, and a reader cannot make things up.
+	for _, do := range []string{doForgetFolder, doKeepFolder, doForgetServer, doKeepServer, doEditServer} {
+		for _, i := range []int{-1, 0, 2, 1e9} {
+			try(false, do, i)
+		}
+	}
+	try(false, doKeepShown, 0)
+	try(false, doAddress, 2)
+	try(false, "rm", 0)
+	try(true, doForgetFolder, 1)
+	try(true, doForgetServer, 1)
+	if a, _, _ := config.LoadAdded(s.added); len(a.Folders)+len(a.Servers) != 0 {
+		t.Errorf("left: %+v", a)
+	}
+	try(true, doKeepFolder, 1)
+	try(true, doKeepServer, 1)
+	if a, _, _ := config.LoadAdded(s.added); len(a.Folders) != 1 || len(a.Servers) != 1 || a.Servers[0].URL != "https://b/KEY" {
+		t.Errorf("back: %+v", a)
+	}
+	// The addresses must stay out of the reader's reach.
+	link := filepath.Join(t.TempDir(), "link")
+	os.Symlink(filepath.Dir(s.config), link)
+	for _, path := range []string{"/", filepath.Dir(s.config), filepath.Dir(filepath.Dir(s.config)), link, "/fixed"} {
+		if s.keepFolder(path) == nil {
+			t.Errorf("added %s", path)
+		}
+	}
+	if err := s.keepFolder("/more"); err != nil {
+		t.Error(err)
+	}
+	if got := s.load().setup.Folders; !slices.Equal(got, []string{"/fixed", "/added", "/more"}) {
+		t.Errorf("after starting again: %v", got)
+	}
+	// A mistake in the config file does not keep the rest from working.
+	os.WriteFile(s.config, []byte("{\n\"folder\": []}"), 0o600)
+	if got := s.load().setup; got.Wrong == "" || got.FixedFolders != 0 || len(got.Roots) != 2 {
+		t.Errorf("with a mistake: %+v", got)
+	}
+}
+
+func TestBeside(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.cbz", "b.CBZ", "c.txt"} {
+		os.WriteFile(filepath.Join(dir, name), nil, 0o600)
+	}
+	os.Symlink("/etc/passwd", filepath.Join(dir, "d.cbz"))
+	want := []string{filepath.Join(dir, "a.cbz"), filepath.Join(dir, "b.CBZ")}
+	if got := beside(want[0]); !slices.Equal(got, want) {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestServerForm(t *testing.T) {
+	old := &config.Server{Name: "K", URL: "https://k/KEY"}
+	for _, c := range []struct {
+		old  *config.Server
+		in   ui.ServerDraft
+		want string // the address, or "" if it is wrong
+	}{
+		{nil, ui.ServerDraft{Address: " https://k.example/KEY "}, "https://k.example/KEY"},
+		{old, ui.ServerDraft{Name: "New"}, "https://k/KEY"},
+		{old, ui.ServerDraft{Name: "New", Address: "https://other/"}, "https://other/"},
+		{nil, ui.ServerDraft{Name: "K", Address: "http://k/", AllowHTTP: true}, "http://k/"},
+		{nil, ui.ServerDraft{Name: "K", Address: "http://k/KEY"}, ""},
+		{nil, ui.ServerDraft{Name: "K", Address: "k/KEY"}, ""},
+		{nil, ui.ServerDraft{Name: "K", Address: "file:///KEY"}, ""},
+		{nil, ui.ServerDraft{Name: "K", Address: "https://%zz/KEY"}, ""},
+		{nil, ui.ServerDraft{Name: "local", Address: "https://k/"}, ""},
+		{nil, ui.ServerDraft{Name: "a\nb", Address: "https://k/"}, ""},
+		{nil, ui.ServerDraft{Name: "K"}, ""},
+		{nil, ui.ServerDraft{Name: "K", Command: "echo 'x"}, ""},
+	} {
+		srv, err := serverFrom(c.old, c.in)
+		if (err == nil) != (c.want != "") || (err == nil && srv.URL != c.want) {
+			t.Errorf("%+v: %+v, %v", c.in, srv, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "KEY") {
+			t.Errorf("the error shows the key: %v", err)
+		}
+	}
+	if srv, err := serverFrom(old, ui.ServerDraft{Name: "K", Command: "pass show k"}); err != nil || srv.URL != "" || len(srv.URLCommand) != 3 {
+		t.Errorf("%+v, %v", srv, err)
+	}
+	for _, words := range [][]string{{"a"}, {"a b", "", `c"d`, "e'f", `g\h`, "$i"}} {
+		if got, err := splitCommand(joinCommand(words)); err != nil || !slices.Equal(got, words) {
+			t.Errorf("%q became %q, %v", words, got, err)
+		}
+	}
+}
+
+// TestMain lets the tests start this program in its other roles.
+func TestMain(m *testing.M) {
+	switch os.Getenv(roleMark) {
+	case asProbe:
+		runProbe()
+		os.Exit(0)
+	case asReader:
+		os.Exit(standIn())
+	}
+	os.Exit(m.Run())
+}
+
+func TestProbe(t *testing.T) {
+	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
+		t.Setenv(name, "")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/KEY":
+			fmt.Fprint(w, `<feed xmlns="http://www.w3.org/2005/Atom"><title>Shelf</title>
+				<entry><title>Comics</title><link type="application/atom+xml;profile=opds-catalog" href="/KEY/1"/></entry>
+				<entry><title>Manga</title><link type="application/atom+xml;profile=opds-catalog" href="/KEY/2"/></entry></feed>`)
+		case "/KEY/empty":
+			fmt.Fprint(w, `<feed xmlns="http://www.w3.org/2005/Atom"><title>Shelf</title></feed>`)
+		default:
+			http.Error(w, "no", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	exe, _ := os.Executable()
+	p := &parent{exe: exe, confined: sandbox.Version() > 0}
+	if found, err := p.probe(srv.URL+"/KEY", true); err != nil || found != "Found Shelf with Comics, Manga" {
+		t.Errorf("%q, %v", found, err)
+	}
+	for _, path := range []string{"/KEY/empty", "/KEY/none"} {
+		if found, err := p.probe(srv.URL+path, true); err == nil || strings.Contains(err.Error(), "KEY") {
+			t.Errorf("%s: %q, %v", path, found, err)
+		}
+	}
+
+	// The form saves what it found, or anyway if the user wants that.
+	s := testSession(t)
+	s.exe, s.confined = exe, p.confined
+	in := ui.ServerDraft{Name: "New", Address: srv.URL + "/KEY/none", AllowHTTP: true}
+	if _, _, err := s.saveServer(nil, in); !errors.As(err, new(*unreachable)) {
+		t.Errorf("a wrong address: %v", err)
+	}
+	if a, _, _ := config.LoadAdded(s.added); len(a.Servers) != 1 {
+		t.Errorf("it was saved: %+v", a)
+	}
+	in.Anyway = true
+	saved, _, err := s.saveServer(nil, in)
+	if err != nil {
+		t.Error(err)
+	}
+	in = ui.ServerDraft{Name: "Newer", Address: srv.URL + "/KEY", AllowHTTP: true}
+	if _, found, err := s.saveServer(&saved, in); err != nil || found == "" {
+		t.Errorf("%q, %v", found, err)
+	}
+	if a, _, _ := config.LoadAdded(s.added); len(a.Servers) != 2 || a.Servers[1].Name != "Newer" {
+		t.Errorf("saved %+v", a)
+	}
+	in.Name = "A"
+	if _, _, err := s.saveServer(nil, in); err == nil {
+		t.Error("the same name as one in the config file")
+	}
+
+	r := probeRules(exe, srv.URL)
+	if r.AnyPort || len(r.Ports) != 2 || r.Write != nil || r.List != nil || slices.Contains(r.Socket, waylandSocket()) {
+		t.Errorf("it may do too much: %+v", r)
+	}
+}
+
+// standIn is a reader without a window. It adds the folder that was opened, and asks
+// to start again once. Its exit code is how many folders there are then.
+func standIn() int {
+	l, s, err := newLink(os.NewFile(3, "parent"), func(theme.Palette) {})
+	if err != nil {
+		return 101
+	}
+	mark := filepath.Join(filepath.Dir(s.Progress), "mark")
+	if _, err := os.Stat(mark); err == nil {
+		return 10 + len(s.Folders)
+	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		return 102
+	}
+	for _, do := range []string{doKeepShown, doRestart} {
+		if _, err := l.ask(request{Do: do}); err != nil {
+			return 103
+		}
+	}
+	return 0
+}
+
+func TestStartAgain(t *testing.T) {
+	s := testSession(t)
+	if code := runParent(s.config, []string{t.TempDir()}, sandbox.Version() > 0); code != 13 {
+		t.Errorf("exit code %d, want the one of a second reader with 3 folders", code)
 	}
 }

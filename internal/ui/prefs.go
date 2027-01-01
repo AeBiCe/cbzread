@@ -25,7 +25,9 @@ type prefs struct {
 // Configure sets what the config file has. It must be called before the first
 // call of Layout, and before SetSources.
 func (a *App) Configure(config settings.Settings, schemes Schemes, wrong []string) {
-	stored := a.progress.View().Settings
+	view := a.progress.View()
+	stored := view.Settings
+	schemes.Chosen, schemes.name = view.Scheme, config.Theme
 	a.prefs = prefs{Settings: config.Over(stored), config: config, stored: stored, session: keys.Bindings{}, schemes: schemes}
 	s := &a.prefs
 	if s.CoverSize == nil {
@@ -133,6 +135,25 @@ func (a *App) setSharp(on bool) {
 func (a *App) setRounded(on bool) {
 	useCorners(&on)
 	a.choose(func(s *settings.Settings) { s.RoundedCorners = &on })
+}
+
+// setScheme uses colors that came from tinty or a file.
+func (a *App) setScheme(name string, p theme.Palette) {
+	a.prefs.schemes.Chosen = &p
+	a.changeView(func(v *progress.View) { v.Scheme = &p })
+	a.setTheme(name)
+}
+
+func textScale(percent *int) float32 {
+	if percent == nil {
+		return 1
+	}
+	return float32(*percent) / 100
+}
+
+func (a *App) setTextSize(percent int) {
+	percent = min(max(percent, settings.MinTextSize), settings.MaxTextSize)
+	a.choose(func(s *settings.Settings) { s.TextSize = &percent })
 }
 
 func (a *App) setTheme(name string) {

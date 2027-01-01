@@ -34,46 +34,82 @@ func Path() (string, error) {
 	return filepath.Join(dir, "cbzread", "config.json"), nil
 }
 
-// Load reads the config file. A missing file is not an error.
-func Load(name string) (Config, error) {
-	var c Config
+// Load reads the config file. A missing file is not an error. A server whose
+// address others could have read is left out, and the texts say so.
+func Load(name string) (Config, []string, error) {
+	c, wrong, err := load(name)
+	if err != nil {
+		return Config{}, nil, err
+	}
+	return c, wrong, nil
+}
+
+func load(name string) (c Config, wrong []string, err error) {
 	data, err := os.ReadFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return c, nil
+		return c, nil, nil
 	}
 	if err != nil {
-		return c, err
+		return c, nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields() // Report typos instead of ignoring them.
 	if err := dec.Decode(&c); err != nil {
-		return c, fmt.Errorf("%s: %w", name, err)
+		return c, nil, explain(data, err)
 	}
 	if err := c.Check(); err != nil {
-		return c, fmt.Errorf("%s: %w", name, err)
+		return c, nil, err
 	}
 	st, err := os.Stat(name)
 	if err != nil {
-		return c, err
+		return c, nil, err
 	}
+	names := map[string]bool{}
 	for _, s := range c.Servers {
-		if err := s.check(st.Mode()); err != nil {
-			return c, fmt.Errorf("%s: %w", name, err)
+		if err := s.Check(); err != nil {
+			return c, nil, err
 		}
+		if names[s.Name] {
+			return c, nil, fmt.Errorf("there are two servers called %q", s.Name)
+		}
+		names[s.Name] = true
 	}
+	c.Servers = slices.DeleteFunc(c.Servers, func(s Server) bool {
+		exposed := s.URL != "" && st.Mode().Perm()&0o077 != 0
+		if exposed {
+			wrong = append(wrong, fmt.Sprintf(`The server %q is not used, because others can read its address in %s. Run chmod 600 on that file, or use "url_command".`, s.Name, name))
+		}
+		return exposed
+	})
 	for i, f := range c.Folders {
 		if c.Folders[i], err = full(f); err != nil {
-			return c, fmt.Errorf("%s: folder %w", name, err)
+			return c, nil, fmt.Errorf("folder %w", err)
 		}
 	}
 	switch t := c.Theme; {
 	case t == "" || slices.Contains([]string{"default", "light", "tinty"}, t) || theme.IsScheme(t):
 	default:
 		if c.Theme, err = full(t); err != nil {
-			return c, fmt.Errorf(`%s: "theme" %w, or be "default", "light", "tinty" or the name of a scheme such as "base16-nord"`, name, err)
+			return c, nil, fmt.Errorf(`"theme" %w, or be "default", "light", "tinty" or the name of a scheme such as "base16-nord"`, err)
 		}
 	}
-	return c, nil
+	return c, wrong, nil
+}
+
+// explain adds the line to an error of the JSON decoder.
+func explain(data []byte, err error) error {
+	at := int64(-1)
+	if e := (*json.SyntaxError)(nil); errors.As(err, &e) {
+		at = e.Offset
+	}
+	if e := (*json.UnmarshalTypeError)(nil); errors.As(err, &e) {
+		at = e.Offset
+		err = fmt.Errorf("%q cannot be a %s", e.Field, e.Value)
+	}
+	if at < 0 || at > int64(len(data)) {
+		return errors.New(strings.TrimPrefix(err.Error(), "json: "))
+	}
+	return fmt.Errorf("line %d: %w", bytes.Count(data[:at], []byte("\n"))+1, err)
 }
 
 // full returns the whole path of a file.

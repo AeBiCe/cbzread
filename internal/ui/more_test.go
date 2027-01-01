@@ -5,11 +5,14 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+
+	"cbzread/internal/comic"
 )
 
 func TestSpreads(t *testing.T) {
@@ -215,7 +218,8 @@ func TestRescan(t *testing.T) {
 	}
 
 	// The open series disappears.
-	d.press(key.NameEnd, key.NameReturn)
+	d.a.openSeries(slices.IndexFunc(d.a.library, func(s comic.Series) bool { return len(s.Issues) > 1 }))
+	d.settle()
 	d.want("series", viewSeries, 0)
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {

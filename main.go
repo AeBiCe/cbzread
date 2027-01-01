@@ -3,9 +3,10 @@
 // It runs as two processes. The first one, in parent.go, reads the settings and
 // starts the second one in a sandbox. That is the actual reader, in reader.go:
 // everything that handles comics or talks to servers is there. It can ask the
-// first one for a few things that the sandbox does not allow; see link.go. One
-// of them is to show the file picker, in picker.go, which is a third process
-// with its own sandbox.
+// first one for a few things that the sandbox does not allow; see link.go. Some
+// of them have processes of their own, each in its own sandbox: the file picker,
+// in picker.go, and the form to add a server, in server.go, with a third one that
+// tries the server's address.
 package main
 
 import (
@@ -22,6 +23,8 @@ const (
 	roleMark = "CBZREAD_ROLE"
 	asReader = "reader"
 	asPicker = "picker"
+	asForm   = "form"
+	asProbe  = "probe"
 )
 
 func main() {
@@ -34,6 +37,12 @@ func main() {
 	case asPicker:
 		runPicker()
 		return
+	case asForm:
+		runForm()
+		return
+	case asProbe:
+		runProbe()
+		return
 	}
 
 	cfgPath, err := config.Path()
@@ -43,7 +52,8 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), `Usage: cbzread [-no-sandbox] [file.cbz or folder]...
 
-Without arguments, cbzread shows the folders and servers listed in
+Without arguments, cbzread shows the folders and servers that you added in the
+program, and those in
 %s, for example:
 
   {
@@ -56,9 +66,5 @@ Without arguments, cbzread shows the folders and servers listed in
 	}
 	noSandbox := flag.Bool("no-sandbox", false, "run without a sandbox, to find out whether that causes a problem")
 	flag.Parse()
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		log.Fatal(err)
-	}
-	os.Exit(runParent(cfg, cfgPath, flag.Args(), !*noSandbox))
+	os.Exit(runParent(cfgPath, flag.Args(), !*noSandbox))
 }

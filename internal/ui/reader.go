@@ -369,7 +369,7 @@ const sliderHeight = unit.Dp(44)
 
 // sliderTrack is the horizontal range of the slider.
 func sliderTrack(gtx layout.Context) (x0, x1 int) {
-	return gtx.Dp(110), max(gtx.Constraints.Max.X-gtx.Dp(24), gtx.Dp(110)+1)
+	return textDp(gtx, 110), max(gtx.Constraints.Max.X-gtx.Dp(24), textDp(gtx, 110)+1)
 }
 
 func (a *App) sliderInput(gtx layout.Context) {
@@ -399,7 +399,7 @@ func (a *App) layoutSlider(gtx layout.Context) {
 		event.Op(gtx.Ops, &r.downTag)
 		fillRect(gtx, image.Rect(0, 0, view.X, h), colBg)
 		x0, x1 := sliderTrack(gtx)
-		label := image.Rect(0, h/2-gtx.Dp(10), x0, h)
+		label := image.Rect(0, h/2-textDp(gtx, 10), x0, h)
 		page := fmt.Sprint(r.page + 1)
 		if last := a.reached(); last != r.page {
 			page += fmt.Sprintf("–%d", last+1)

@@ -218,6 +218,9 @@ func (b *File) PageHeader(n int) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(r, 64<<10))
 }
 
+// Less orders names in the way that the library does.
+func Less(a, b string) bool { return naturalLess(a, b) }
+
 // naturalLess orders strings so that "page 2" comes before "page 10".
 func naturalLess(a, b string) bool {
 	ra, rb := []rune(strings.ToLower(a)), []rune(strings.ToLower(b))

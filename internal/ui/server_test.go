@@ -23,6 +23,7 @@ import (
 
 // fakeKavita behaves like Kavita's OPDS server where it matters here.
 type fakeKavita struct {
+	alone int // the series with a single issue
 	*httptest.Server
 	mu       sync.Mutex
 	progress map[int]int // pages read by chapter, as Kavita counts
@@ -118,7 +119,7 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/series/"):
 		id, _ := strconv.Atoi(strings.TrimPrefix(path, "/series/"))
 		var all []string
-		for i := range 3 {
+		for i := range map[bool]int{true: 1, false: 3}[id == k.alone] {
 			chapter := id*10 + i
 			read := ""
 			if n, ok := k.progress[chapter]; ok {
@@ -339,7 +340,7 @@ func TestPins(t *testing.T) {
 		t.Errorf("stored %s", v)
 	}
 	again := &driver{t: t, size: d.size, now: d.now}
-	again.a = New(nil, "", store, d.a.host)
+	again.a = New(nil, store, d.a.host)
 	defer again.a.Close()
 	source := []Source{d.a.servers[0].Source}
 	again.a.SetSources(source, true, true)
@@ -352,7 +353,7 @@ func TestPins(t *testing.T) {
 		t.Errorf("after unpinning: tab %d of %d", again.a.source, len(again.a.servers))
 	}
 	// Files given on the command line come first.
-	files := New(nil, "", store, d.a.host)
+	files := New(nil, store, d.a.host)
 	defer files.Close()
 	files.SetSources(source, false, true)
 	if files.source != -1 {
@@ -628,4 +629,25 @@ func TestServerReadElsewhere(t *testing.T) {
 	d.want("goes on", viewReader, 7)
 	d.press("Q")
 	k.want(t, "in the end", d, 12, 7)
+}
+
+// TestSeriesOfOne goes straight to the comic, and back past the series.
+func TestSeriesOfOne(t *testing.T) {
+	k := newKavita(t)
+	k.alone = 2
+	d := openKavita(t, k)
+	d.press(key.NameEnd, key.NameReturn)
+	d.press(key.NameRightArrow, key.NameReturn)
+	d.want("the comic", viewComic, 0)
+	d.shot("server-one-shot")
+	if d.a.book.parent != "Series 2" {
+		t.Errorf("part of %q", d.a.book.parent)
+	}
+	d.press(key.NameEscape)
+	d.want("the list", viewServer, 0)
+	if d.top().title != "All Libraries" {
+		t.Errorf("back in %s", d.top().title)
+	}
+	d.press(key.NameLeftArrow, key.NameReturn)
+	d.want("a series of more", viewServer, 0)
 }

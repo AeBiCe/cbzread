@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"slices"
 	"time"
@@ -81,9 +82,10 @@ func (a *App) localTiles() []resumeTile {
 // layoutResume shows a row of comics to continue with above the grid of covers,
 // and returns its height. That is 0 if there are none.
 func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles []resumeTile) int {
-	title, height := gtx.Dp(26), gtx.Dp(26+100)
+	title := textDp(gtx, 26)
+	height := title + textDp(gtx, 100)
 	if len(tiles) == 0 || gtx.Constraints.Max.Y < 2*height {
-		a.upper, a.resume.cols = false, 0
+		a.upper, a.resume.cols, a.resumeAll = false, 0, false
 		return 0
 	}
 	g := &a.resume
@@ -92,7 +94,12 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 	width := gtx.Constraints.Max.X - 2*left
 	cols := max(width/gtx.Dp(260), 1)
 	g.width = unit.Dp((float32(width/cols) - 0.5) / gtx.Metric.PxPerDp)
-	tiles = tiles[:min(len(tiles), cols)]
+	all := len(tiles)
+	if a.resumeAll = a.resumeAll && all > cols; a.resumeAll {
+		height, a.upper = gtx.Constraints.Max.Y, true
+	} else {
+		tiles = tiles[:min(len(tiles), cols)]
+	}
 	g.selected = min(g.selected, len(tiles)-1)
 	g.noFocus = !a.upper
 	open := -1
@@ -105,7 +112,24 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 	l := material.Label(a.th, 13, "Continue reading")
 	l.Color = colDim
 	at := op.Offset(image.Pt(left+gtx.Dp(gap), gtx.Dp(4))).Push(gtx.Ops)
-	l.Layout(gtx)
+	lgtx := gtx
+	lgtx.Constraints.Min = image.Point{}
+	dims := l.Layout(lgtx)
+	if all > cols {
+		a.allTiles.label = fmt.Sprintf("Show all %d", all)
+		if a.resumeAll {
+			a.allTiles.label = "Show fewer"
+		}
+		next := op.Offset(image.Pt(dims.Size.X+gtx.Dp(8), -gtx.Dp(3))).Push(gtx.Ops)
+		a.allTiles.layout(gtx, a.th)
+		next.Pop()
+		if a.allTiles.clicked {
+			a.allTiles.clicked = false
+			a.resumeAll, a.upper = !a.resumeAll, !a.resumeAll
+			g.sel(0)
+			a.host.Invalidate()
+		}
+	}
 	at.Pop()
 	within(gtx, image.Rect(left, title, left+width, height), func(gtx layout.Context) {
 		clicked := g.layout(gtx, a.th, len(tiles), a.inputIf(!typing && a.upper), func(gtx layout.Context, i int) {
@@ -115,7 +139,7 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 			open = clicked
 		}
 	})
-	if g.edge > 0 {
+	if g.edge > 0 && !a.resumeAll {
 		a.upper = false
 		a.host.Invalidate()
 	}
@@ -124,6 +148,20 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 		tiles[open].open()
 	}
 	return height
+}
+
+// gridTitle puts a title above the covers, below the row of comics to continue
+// with. It returns the height of both.
+func (a *App) gridTitle(gtx layout.Context, covers *grid, h int, title string) int {
+	if a.resumeAll {
+		return h
+	}
+	_, _, left := covers.columns(gtx)
+	l := material.Label(a.th, 13, title)
+	l.Color, l.MaxLines = colDim, 1
+	defer op.Offset(image.Pt(left+gtx.Dp(gap), h+gtx.Dp(8))).Push(gtx.Ops).Pop()
+	l.Layout(gtx)
+	return h + textDp(gtx, 28)
 }
 
 // drawResumeTile shows a small cover with the text next to it.

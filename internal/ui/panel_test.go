@@ -135,6 +135,9 @@ func TestSettingsTabs(t *testing.T) {
 	tab("Tab", readingTab)
 	d.shot("settings-reading")
 	d.press(key.NameTab)
+	tab("Tab", libraryTab)
+	d.shot("settings-library")
+	d.press(key.NameTab)
 	tab("Tab", keysTab)
 	d.shot("settings-keys-tab")
 	d.press(key.NameRightArrow, key.NameRightArrow, key.NameRightArrow, key.NameReturn)
@@ -305,9 +308,9 @@ func TestPicker(t *testing.T) {
 	var p *Picker
 	var chosen []string
 	start := func() {
-		p = NewPicker(comics, []string{comics}, func() {}, func(path string) { chosen = append(chosen, path) })
+		p = NewPicker(PickAny, comics, []string{comics}, func() {}, func(path string) { chosen = append(chosen, path) })
 		store, _ := progress.Open("")
-		p.Configure(settings.Settings{}, store.View().Settings, Schemes{})
+		p.Configure(settings.Settings{}, store.View(), Schemes{})
 		d.layout = p.Layout
 		d.settlePicker(p)
 	}

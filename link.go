@@ -4,41 +4,76 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 
 	"cbzread/internal/settings"
 	"cbzread/internal/theme"
+	"cbzread/internal/ui"
 )
 
-// setup is the first thing that the parent sends to the reader, and to the
-// picker.
+// setup is the first thing that the parent sends to each of its children.
 type setup struct {
 	Roots    []string // folders and files to show
-	Empty    string   // shown if there are no comics in them
 	Servers  []serverName
 	Restore  bool // show the tab last used
 	Progress string
 	Settings settings.Settings // from the config file
 	Tinty    *theme.Palette    // what tinty has applied, if anything
 	Scheme   *theme.Palette    // the one named in the config file, if any
+	Schemes  bool              // whether tinty has others to choose from
 	Problems []string
-	Start    string // the folder that the picker shows first
+
+	ConfigPath string
+	Wrong      string // why the config file cannot be used, if so
+	// Folders are those of the library, with what is in the config file first.
+	// Only the others can be removed in the program.
+	Folders      []string
+	FixedFolders int
+	Tab          string   // the tab to show, if it is not the one last used
+	Keep         bool     // whether the user can add what is shown to the library
+	Beside       []string // the other comics in the folder of the one in Roots
+
+	// For the picker:
+	Start string // the folder that it shows first
+	Pick  ui.PickKind
+	// For the form to add a server, with what is known about it:
+	Form ui.ServerDraft
 }
 
 type serverName struct {
 	Name      string
 	AllowHTTP bool
+	Fixed     bool // it is in the config file
 }
 
+// These are the things that the reader can ask of the parent.
+const (
+	doAddress      = "address"       // of a server
+	doOpen         = "open"          // let the user pick what to show in another window
+	doRestart      = "restart"       // start again when this reader has ended
+	doAddFolder    = "add folder"    // let the user pick one for the library
+	doForgetFolder = "forget folder" // remove one that the user added
+	doKeepFolder   = "keep folder"   // and put it back
+	doAddServer    = "add server"    // let the user fill in the form for one
+	doEditServer   = "edit server"
+	doForgetServer = "forget server"
+	doKeepServer   = "keep server"
+	doKeepShown    = "keep shown" // add the folder that this window shows
+	doSchemes      = "schemes"    // the names of those that tinty has
+	doScheme       = "scheme"     // the colors of one
+	doSchemeFile   = "scheme file"
+)
+
 // request is what the reader can ask of the parent. The parent must not trust
-// it: comics and servers might have taken over the reader.
+// it: comics and servers might have taken over the reader. So it cannot name a
+// folder, a server's address or a command. Those only come from the picker and
+// the form, which have never seen a comic or a server.
 type request struct {
-	ID int
-	// Address asks for the address of a server from the settings, by its index.
-	// Otherwise the user gets to pick a comic or a folder, which opens in a
-	// window of its own. The reader does not learn which one it was.
-	Address bool
-	Server  int
+	ID    int
+	Do    string
+	Index int    // of a folder or server in the setup
+	Name  string // of a scheme
 }
 
 // reply answers the request with the same ID. With ID 0, it is instead the news
@@ -47,7 +82,9 @@ type reply struct {
 	ID      int
 	Address string         `json:",omitempty"`
 	Err     string         `json:",omitempty"`
-	Tinty   *theme.Palette `json:",omitempty"`
+	Changed bool           `json:",omitempty"` // the reader has to start again for it
+	Names   []string       `json:",omitempty"`
+	Scheme  *theme.Palette `json:",omitempty"`
 }
 
 // picked is what the picker sends. The path is empty if the user changed their
@@ -77,8 +114,8 @@ func newLink(rw io.ReadWriter, tinty func(theme.Palette)) (*link, setup, error) 
 		for {
 			var r reply
 			err := dec.Decode(&r)
-			if err == nil && r.Tinty != nil {
-				tinty(*r.Tinty)
+			if err == nil && r.ID == 0 && r.Scheme != nil {
+				tinty(*r.Scheme)
 				continue
 			}
 			l.mu.Lock()
@@ -104,12 +141,12 @@ func newLink(rw io.ReadWriter, tinty func(theme.Palette)) (*link, setup, error) 
 
 // ask sends a request and waits for the reply, which may take as long as the
 // user does.
-func (l *link) ask(r request) (string, error) {
+func (l *link) ask(r request) (reply, error) {
 	c := make(chan reply, 1)
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
-		return "", errNoParent
+		return reply{}, errNoParent
 	}
 	l.last++
 	r.ID = l.last
@@ -117,16 +154,16 @@ func (l *link) ask(r request) (string, error) {
 	err := l.enc.Encode(r)
 	l.mu.Unlock()
 	if err != nil {
-		return "", errNoParent
+		return reply{}, errNoParent
 	}
 	a, ok := <-c
 	switch {
 	case !ok:
-		return "", errNoParent
+		return reply{}, errNoParent
 	case a.Err != "":
-		return "", errors.New(a.Err)
+		return reply{}, errors.New(a.Err)
 	}
-	return a.Address, nil
+	return a, nil
 }
 
 // A reader that was taken over could otherwise use up the parent's memory. A real
@@ -136,9 +173,15 @@ const (
 	longRequest  = 4096 // bytes
 )
 
-// serve answers the reader's requests until it ends, and passes on tinty's
-// schemes.
-func serve(rw io.ReadWriter, s setup, address func(int) (string, error), choose func() error, tinty <-chan theme.Palette) error {
+// ownWindow reports whether something shows a window, of which there can be only
+// one at a time.
+func ownWindow(do string) bool {
+	return slices.Contains([]string{doOpen, doAddFolder, doAddServer, doEditServer, doSchemeFile}, do)
+}
+
+// serve answers the reader's requests with do until it ends, and passes on
+// tinty's schemes.
+func serve(rw io.ReadWriter, s setup, do func(request) (reply, error), tinty <-chan theme.Palette) error {
 	limited := &io.LimitedReader{R: rw}
 	enc, dec := json.NewEncoder(rw), json.NewDecoder(limited)
 	if err := enc.Encode(s); err != nil {
@@ -150,12 +193,19 @@ func serve(rw io.ReadWriter, s setup, address func(int) (string, error), choose 
 		defer mu.Unlock()
 		enc.Encode(r)
 	}
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		for p := range tinty {
-			send(reply{Tinty: &p})
+		for {
+			select {
+			case p := <-tinty:
+				send(reply{Scheme: &p})
+			case <-done:
+				return
+			}
 		}
 	}()
-	choosing := make(chan struct{}, 1)
+	window := make(chan struct{}, 1)
 	running := make(chan struct{}, mostRequests)
 	for {
 		running <- struct{}{}
@@ -166,19 +216,19 @@ func serve(rw io.ReadWriter, s setup, address func(int) (string, error), choose 
 		}
 		go func() {
 			defer func() { <-running }()
-			a := reply{ID: r.ID}
-			var err error
-			if r.Address {
-				a.Address, err = address(r.Server)
-			} else {
+			if ownWindow(r.Do) {
 				select {
-				case choosing <- struct{}{}: // One picker at a time.
-					err = choose()
-					<-choosing
+				case window <- struct{}{}:
 				default:
+					send(reply{ID: r.ID})
+					return
 				}
 			}
-			if err != nil {
+			a, err := do(r)
+			if ownWindow(r.Do) {
+				<-window
+			}
+			if a.ID = r.ID; err != nil {
 				a.Err = err.Error()
 			}
 			send(a)

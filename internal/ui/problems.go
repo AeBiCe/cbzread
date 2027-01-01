@@ -173,9 +173,9 @@ func (a *App) layoutProblems(gtx layout.Context) {
 	}
 }
 
-// failure fills the page with what went wrong, and a button to do something
-// about it.
-func (a *App) failure(gtx layout.Context, what, detail string, b *button) layout.Dimensions {
+// failure fills the page with what went wrong, and buttons to do something about
+// it.
+func (a *App) failure(gtx layout.Context, what, detail string, buttons ...*button) layout.Dimensions {
 	size := gtx.Constraints.Max
 	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Point{}
@@ -194,7 +194,19 @@ func (a *App) failure(gtx layout.Context, what, detail string, b *button) layout
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 				label(18, what, colText), label(14, detail, colDim),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, a.th) })
+					var row []layout.FlexChild
+					for _, b := range buttons {
+						row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.UniformInset(6).Layout(gtx, func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, a.th) })
+						}))
+					}
+					axis := layout.Horizontal
+					if gtx.Constraints.Max.X < gtx.Dp(420) {
+						axis = layout.Vertical
+					}
+					return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: axis, Alignment: layout.Middle}.Layout(gtx, row...)
+					})
 				}),
 			)
 		})

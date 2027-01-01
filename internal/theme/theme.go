@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -99,6 +100,24 @@ var slug = regexp.MustCompile(`^(base16|base24)-([A-Za-z0-9_.-]+)$`)
 
 // IsScheme reports whether name could be one of tinty's schemes.
 func IsScheme(name string) bool { return slug.MatchString(name) }
+
+// Names returns the schemes that tinty has.
+func (t Tinty) Names() []string {
+	var all []string
+	for _, folder := range []string{"scheme-repos/*", "repos/schemes", "custom-schemes"} {
+		for _, kind := range []string{"base16", "base24"} {
+			files, _ := filepath.Glob(filepath.Join(string(t), folder, kind, "*.y*ml"))
+			for _, f := range files {
+				name := kind + "-" + strings.TrimSuffix(filepath.Base(f), filepath.Ext(f))
+				if IsScheme(name) {
+					all = append(all, name)
+				}
+			}
+		}
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
+}
 
 // Scheme returns one of the schemes that tinty has, such as "base16-ocean".
 func (t Tinty) Scheme(name string) (Palette, error) {

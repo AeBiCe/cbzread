@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 
@@ -25,6 +26,7 @@ func runReader() {
 	store, err := progress.Open(s.Progress)
 	if err != nil {
 		log.Printf("progress will not be saved: %s: %v", s.Progress, err)
+		s.Problems = append(s.Problems, fmt.Sprintf("Your reading progress will not be saved, because %s is damaged: %v", s.Progress, err))
 	}
 	app.ID = "cbzread"
 	go func() {
@@ -39,12 +41,12 @@ func runReader() {
 func sources(l *link, servers []serverName) []ui.Source {
 	var all []ui.Source
 	for i, s := range servers {
-		all = append(all, ui.Source{Name: s.Name, Open: func() (*opds.Client, error) {
-			address, err := l.ask(request{Address: true, Server: i})
+		all = append(all, ui.Source{Name: s.Name, Fixed: s.Fixed, Open: func() (*opds.Client, error) {
+			a, err := l.ask(request{Do: doAddress, Index: i})
 			if err != nil {
 				return nil, err
 			}
-			return opds.New(address, s.AllowHTTP)
+			return opds.New(a.Address, s.AllowHTTP)
 		}})
 	}
 	return all
@@ -52,9 +54,16 @@ func sources(l *link, servers []serverName) []ui.Source {
 
 func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette) error {
 	w := new(app.Window)
-	w.Option(app.Title("cbzread"), app.Size(1100, 800))
+	w.Option(app.Title("cbzread"), app.Size(1100, 800), app.MinSize(360, 320))
 	mode := app.Windowed
-	u := ui.New(s.Roots, s.Empty, store, ui.Host{
+	// change asks for something that may need another reader, and says if so.
+	change := func(do string) func(int) (bool, error) {
+		return func(i int) (bool, error) {
+			a, err := l.ask(request{Do: do, Index: i})
+			return a.Changed, err
+		}
+	}
+	u := ui.New(s.Roots, store, ui.Host{
 		Invalidate: w.Invalidate,
 		SetTitle:   func(s string) { w.Option(app.Title(s)) },
 		ToggleFullscreen: func() {
@@ -66,13 +75,32 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 		},
 		Quit: func() { w.Perform(system.ActionClose) },
 		Choose: func() error {
-			_, err := l.ask(request{})
+			_, err := l.ask(request{Do: doOpen})
 			return err
+		},
+		AddFolder: change(doAddFolder), ForgetFolder: change(doForgetFolder), KeepFolder: change(doKeepFolder),
+		AddServer: change(doAddServer), EditServer: change(doEditServer), ForgetServer: change(doForgetServer), KeepServer: change(doKeepServer),
+		KeepShown: change(doKeepShown), Restart: change(doRestart),
+		Schemes: func() ([]string, error) {
+			a, err := l.ask(request{Do: doSchemes})
+			return a.Names, err
+		},
+		Scheme: func(name string) (*theme.Palette, error) {
+			a, err := l.ask(request{Do: doScheme, Name: name})
+			return a.Scheme, err
+		},
+		SchemeFile: func() (*theme.Palette, error) {
+			a, err := l.ask(request{Do: doSchemeFile})
+			return a.Scheme, err
 		},
 	})
 	defer u.Close()
 	u.Configure(s.Settings, ui.Schemes{Tinty: s.Tinty, Config: s.Scheme}, s.Problems)
 	u.SetSources(sources(l, s.Servers), s.Restore, len(s.Roots) > 0)
+	u.SetLibrary(ui.Library{
+		Folders: s.Folders, Fixed: s.FixedFolders, Schemes: s.Schemes, ConfigPath: s.ConfigPath,
+		Wrong: s.Wrong, Keep: s.Keep, Beside: s.Beside, Tab: s.Tab, Named: !s.Restore,
+	})
 	go func() {
 		for p := range schemes {
 			u.SetTinty(p)

@@ -20,6 +20,7 @@ buildGoModule {
       ./parent.go
       ./reader.go
       ./picker.go
+      ./server.go
       ./link.go
     ];
   };

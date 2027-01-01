@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Entry is a comic found by Scan.
@@ -21,6 +22,7 @@ type Entry struct {
 	Group string
 	Info  Info
 	Pages int
+	Added time.Time // when the file was last changed, which is close enough
 	// Err is set if the file cannot be read as a comic.
 	Err error
 }
@@ -36,6 +38,9 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 		}
 		seen[p] = true
 		e := Entry{Path: p}
+		if st, err := os.Stat(p); err == nil {
+			e.Added = st.ModTime()
+		}
 		b, err := Open(p)
 		if err != nil {
 			e.Err = err

@@ -14,44 +14,43 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"cbzread/internal/config"
 	"cbzread/internal/progress"
 	"cbzread/internal/sandbox"
 	"cbzread/internal/theme"
+	"cbzread/internal/ui"
 )
 
-// runParent starts the reader and helps it until it ends. It returns the exit
-// code. It must never open a comic or connect to a server itself.
-func runParent(cfg config.Config, cfgPath string, args []string, confined bool) int {
-	s := setup{Roots: args, Restore: len(args) == 0, Settings: cfg.Settings}
-	if len(args) == 0 {
-		s.Roots = cfg.Folders
-	}
-	for i, r := range s.Roots {
-		if abs, err := filepath.Abs(r); err == nil {
-			s.Roots[i] = abs
-		}
-	}
-	s.Empty = "No CBZ files found."
-	if len(s.Roots) == 0 {
-		s.Empty = "No comic folders yet.\n\nPress o to open a comic or a folder, or list your folders in\n" +
-			cfgPath + "\n\n" + `{"folders": ["~/Comics"]}`
-	}
-	for _, srv := range cfg.Servers {
-		s.Servers = append(s.Servers, serverName{srv.Name, srv.AllowHTTP})
-	}
-	if path, err := progress.DefaultPath(); err != nil {
-		log.Print("progress will not be saved: ", err)
-	} else if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		log.Print("progress will not be saved: ", err)
-	} else {
-		s.Progress = path
-	}
-	tinty := theme.FindTinty()
-	loadThemes(&s, tinty)
+// parent is the process that the user starts. It reads the settings, runs the
+// reader and helps it. It must never open a comic or connect to a server itself.
+type parent struct {
+	exe, config, added string
+	args               []string
+	confined           bool
+	tinty              theme.Tinty
+	schemes            chan theme.Palette // those that tinty applies
 
+	mu   sync.Mutex // guards the following
+	from string     // where the picker starts
+	tab  string     // to show after starting again
+}
+
+// session is one run of the reader, with the settings that it has. Those do not
+// change meanwhile.
+type session struct {
+	*parent
+	settings config.Config // with what the user added in the program
+	setup    setup
+	again    atomic.Bool // start another reader when this one ends
+}
+
+// runParent starts the reader, and again if that asks for it. It returns the exit
+// code.
+func runParent(cfgPath string, args []string, confined bool) int {
 	exe, err := os.Executable()
 	if err != nil {
 		log.Print(err)
@@ -64,33 +63,140 @@ func runParent(cfg config.Config, cfgPath string, args []string, confined bool) 
 	if confined && !sandbox.Complete() {
 		log.Print("the sandbox is not complete, because this version of Linux cannot restrict the use of other programs' sockets")
 	}
-	conn, wait, err := start(exe, asReader, rules(exe, s, cfg.Servers), confined)
+	p := &parent{
+		exe: exe, config: cfgPath, added: config.AddedPath(cfgPath), args: slices.Clone(args), confined: confined,
+		tinty: theme.FindTinty(), schemes: make(chan theme.Palette),
+	}
+	for i, r := range p.args {
+		if abs, err := filepath.Abs(r); err == nil {
+			p.args[i] = abs
+		}
+	}
+	s := p.load()
+	go follow(p.tinty, s.setup.Tinty, p.schemes)
+	for {
+		if code := s.run(); code != 0 || !s.again.Load() {
+			return code
+		}
+		s = p.load()
+	}
+}
+
+func (p *parent) setTab(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tab = name
+}
+
+func (p *parent) setFrom(path string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.from = path
+}
+
+// load reads the settings. If there is a mistake in them, the reader says so.
+func (p *parent) load() *session {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := setup{Restore: len(p.args) == 0, ConfigPath: p.config, Tab: p.tab}
+	p.tab = ""
+	cfg, wrong, err := config.Load(p.config)
+	if err != nil {
+		log.Printf("%s: %v", p.config, err)
+		s.Wrong = err.Error()
+	}
+	s.Problems = append(s.Problems, wrong...)
+	s.FixedFolders = len(cfg.Folders)
+	for _, srv := range cfg.Servers {
+		s.Servers = append(s.Servers, serverName{srv.Name, srv.AllowHTTP, true})
+	}
+	added, wrong, err := config.LoadAdded(p.added)
+	if err != nil {
+		s.Problems = append(s.Problems, fmt.Sprintf("Cannot use %s: %v", p.added, err))
+	}
+	s.Problems = append(s.Problems, wrong...)
+	for _, f := range added.Folders {
+		if !slices.Contains(cfg.Folders, f) {
+			cfg.Folders = append(cfg.Folders, f)
+		}
+	}
+	for _, srv := range added.Servers {
+		if slices.ContainsFunc(cfg.Servers, func(o config.Server) bool { return o.Name == srv.Name }) {
+			s.Problems = append(s.Problems, fmt.Sprintf("There are two servers called %q. The one in config.json is used.", srv.Name))
+			continue
+		}
+		cfg.Servers = append(cfg.Servers, srv)
+		s.Servers = append(s.Servers, serverName{srv.Name, srv.AllowHTTP, false})
+	}
+	s.Settings, s.Folders, s.Roots = cfg.Settings, cfg.Folders, cfg.Folders
+	if len(p.args) > 0 {
+		s.Roots = p.args
+	}
+	if len(p.args) == 1 {
+		if info, err := os.Stat(p.args[0]); err == nil && info.IsDir() {
+			s.Keep = !slices.Contains(cfg.Folders, p.args[0])
+		} else if err == nil {
+			s.Beside = beside(p.args[0])
+		}
+	}
+	if path, err := progress.DefaultPath(); err != nil {
+		s.Problems = append(s.Problems, "Your reading progress will not be saved: "+err.Error())
+	} else if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		s.Problems = append(s.Problems, "Your reading progress will not be saved: "+err.Error())
+	} else {
+		s.Progress = path
+	}
+	s.Schemes = len(p.tinty.Names()) > 0
+	loadThemes(&s, p.tinty)
+	if p.from == "" {
+		p.from, _ = os.UserHomeDir()
+		if len(cfg.Folders) > 0 {
+			p.from = cfg.Folders[0]
+		}
+	}
+	return &session{parent: p, settings: cfg, setup: s}
+}
+
+// mostBeside is the most comics in a folder for which the reader gets to know the
+// others when it opens one of them.
+const mostBeside = 500
+
+// beside returns the comics in the folder of the given one. Only their names are
+// looked at.
+func beside(path string) []string {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return nil
+	}
+	var all []string
+	for _, e := range entries {
+		if e.Type().IsRegular() && isComic(e.Name()) {
+			all = append(all, filepath.Join(filepath.Dir(path), e.Name()))
+		}
+	}
+	if len(all) > mostBeside || !slices.Contains(all, path) {
+		return nil
+	}
+	return all
+}
+
+// run runs a reader until that ends, and returns its exit code.
+func (p *session) run() int {
+	conn, wait, err := start(p.exe, asReader, rules(p.exe, p.setup, p.settings.Servers), p.confined)
 	if err != nil {
 		log.Print("could not start: ", err)
 		return 1
 	}
-
-	from, _ := os.UserHomeDir()
-	if len(cfg.Folders) > 0 {
-		from = cfg.Folders[0]
-	}
-	choose := func() error {
-		path, err := pick(exe, s, cfg.Folders, from, confined)
-		if err != nil || path == "" {
-			return err
-		}
-		if from = path; isComic(path) {
-			from = filepath.Dir(path)
-		}
-		return openWindow(exe, path, confined)
-	}
-	go serve(conn, s, func(i int) (string, error) {
-		if i < 0 || i >= len(cfg.Servers) {
-			return "", errors.New("there is no such server")
-		}
-		return cfg.Servers[i].Address()
-	}, choose, follow(tinty, s.Tinty))
-	if err := wait(); err != nil {
+	served := make(chan struct{})
+	go func() {
+		serve(conn, p.setup, p.do, p.schemes)
+		close(served)
+	}()
+	err = wait()
+	// A window of the picker that is still open can no longer change anything.
+	conn.Close()
+	<-served
+	if err != nil {
 		if e := (*exec.ExitError)(nil); errors.As(err, &e) && e.ExitCode() > 0 {
 			return e.ExitCode()
 		}
@@ -99,6 +205,127 @@ func runParent(cfg config.Config, cfgPath string, args []string, confined bool) 
 	}
 	return 0
 }
+
+// do does what the reader asks for. It checks everything, since the reader may no
+// longer be what it was.
+func (p *session) do(r request) (reply, error) {
+	switch r.Do {
+	case doAddress:
+		if r.Index < 0 || r.Index >= len(p.settings.Servers) {
+			return reply{}, errors.New("there is no such server")
+		}
+		address, err := p.settings.Servers[r.Index].Address()
+		return reply{Address: address}, err
+	case doRestart:
+		p.again.Store(true)
+		return reply{}, nil
+	case doOpen:
+		path, err := p.pick(ui.PickAny)
+		if err != nil || path == "" {
+			return reply{}, err
+		}
+		return reply{}, openWindow(p.exe, path, p.confined)
+	case doAddFolder:
+		path, err := p.pick(ui.PickFolder)
+		if err != nil || path == "" {
+			return reply{}, err
+		}
+		if err := p.keepFolder(path); err != nil {
+			return reply{}, err
+		}
+		p.setTab("local")
+		return reply{Changed: true}, nil
+	case doKeepShown:
+		if !p.setup.Keep {
+			return reply{}, errors.New("there is no folder to add")
+		}
+		return reply{}, p.keepFolder(p.args[0])
+	case doForgetFolder, doKeepFolder:
+		if r.Index < p.setup.FixedFolders || r.Index >= len(p.settings.Folders) {
+			return reply{}, errors.New("there is no such folder")
+		}
+		folder := p.settings.Folders[r.Index]
+		return reply{}, p.change(func(a *config.Added) error {
+			if r.Do == doKeepFolder {
+				a.AddFolder(folder)
+			} else {
+				a.Folders = slices.DeleteFunc(a.Folders, func(f string) bool { return f == folder })
+			}
+			return nil
+		})
+	case doForgetServer, doKeepServer, doEditServer:
+		if r.Index < 0 || r.Index >= len(p.settings.Servers) || p.setup.Servers[r.Index].Fixed {
+			return reply{}, errors.New("there is no such server")
+		}
+		srv := p.settings.Servers[r.Index]
+		switch r.Do {
+		case doEditServer:
+			changed, err := p.askServer(&srv)
+			return reply{Changed: changed}, err
+		case doKeepServer:
+			return reply{}, p.change(func(a *config.Added) error { return a.PutServer(srv.Name, srv) })
+		}
+		return reply{}, p.change(func(a *config.Added) error {
+			a.Servers = slices.DeleteFunc(a.Servers, func(o config.Server) bool { return o.Name == srv.Name })
+			return nil
+		})
+	case doAddServer:
+		changed, err := p.askServer(nil)
+		return reply{Changed: changed}, err
+	case doSchemes:
+		return reply{Names: p.tinty.Names()}, nil
+	case doScheme:
+		c, err := p.tinty.Scheme(r.Name)
+		return schemeReply(c, err)
+	case doSchemeFile:
+		path, err := p.pick(ui.PickScheme)
+		if err != nil || path == "" {
+			return reply{}, err
+		}
+		c, err := theme.Load(path)
+		return schemeReply(c, err)
+	}
+	return reply{}, errors.New("unknown request")
+}
+
+// keepFolder adds a folder to the library.
+func (p *session) keepFolder(path string) error {
+	// The reader can read all that is in the library's folders. Nothing there may
+	// tell it the addresses of the servers.
+	for _, name := range []string{p.config, p.added} {
+		if inside(path, name) {
+			return fmt.Errorf("%s is too much, because cbzread's own settings are in it; choose the folder with your comics", path)
+		}
+	}
+	return p.change(func(a *config.Added) error {
+		if slices.Contains(a.Folders, path) || slices.Contains(p.settings.Folders[:p.setup.FixedFolders], path) {
+			return fmt.Errorf("%s is in the library already", path)
+		}
+		a.AddFolder(path)
+		return nil
+	})
+}
+
+// inside reports whether a file is somewhere in a folder, also by way of links.
+func inside(folder, file string) bool {
+	real := func(path string) string {
+		if p, err := filepath.EvalSymlinks(path); err == nil {
+			return p
+		}
+		return path
+	}
+	rel, err := filepath.Rel(real(folder), filepath.Join(real(filepath.Dir(file)), filepath.Base(file)))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+func schemeReply(c theme.Palette, err error) (reply, error) {
+	if err != nil {
+		return reply{}, err
+	}
+	return reply{Scheme: &c}, nil
+}
+
+func (p *parent) change(f func(*config.Added) error) error { return config.ChangeAdded(p.added, f) }
 
 // loadThemes reads tinty's scheme and the one in the settings, if there are any.
 func loadThemes(s *setup, tinty theme.Tinty) {
@@ -125,20 +352,16 @@ func loadThemes(s *setup, tinty theme.Tinty) {
 }
 
 // follow passes on every scheme that tinty applies from now on.
-func follow(tinty theme.Tinty, now *theme.Palette) <-chan theme.Palette {
-	c := make(chan theme.Palette)
-	go func() {
-		err := theme.Watch(func() {
-			if p, err := tinty.Current(); err == nil && (now == nil || p != *now) {
-				now = &p
-				c <- p
-			}
-		}, string(tinty), filepath.Join(string(tinty), "artifacts"))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Print("changes by tinty will not be noticed: ", err)
+func follow(tinty theme.Tinty, now *theme.Palette, c chan<- theme.Palette) {
+	err := theme.Watch(func() {
+		if p, err := tinty.Current(); err == nil && (now == nil || p != *now) {
+			now = &p
+			c <- p
 		}
-	}()
-	return c
+	}, string(tinty), filepath.Join(string(tinty), "artifacts"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Print("changes by tinty will not be noticed: ", err)
+	}
 }
 
 // start runs this program in another role, connected to the returned file.
@@ -156,7 +379,7 @@ func start(exe, role string, r sandbox.Rules, confined bool) (conn *os.File, wai
 	cmd.Env = append(os.Environ(), roleMark+"="+role)
 	wait = cmd.Wait
 	if confined {
-		cmd.Env = append(environment(os.Environ(), role == asReader), roleMark+"="+role)
+		cmd.Env = append(environment(os.Environ(), role == asReader || role == asProbe), roleMark+"="+role)
 		// The graphics driver may not write there anyway.
 		cmd.Env = append(cmd.Env, "MESA_SHADER_CACHE_DISABLE=true")
 		wait, err = sandbox.Start(cmd, r)
@@ -194,37 +417,54 @@ func environment(all []string, network bool) []string {
 	return some
 }
 
-// pick lets the user choose a comic or a folder, and returns its path. That is
-// empty if the user changed their mind.
-func pick(exe string, s setup, places []string, from string, confined bool) (string, error) {
-	r := rules(exe, setup{}, nil)
-	r.List = []string{"/"} // It can see all names, but not what is in the files.
-	if s.Progress != "" {
-		r.Read = append(r.Read, filepath.Dir(s.Progress)) // For the theme and keys.
+// dialog starts a child that shows a window of its own. It can neither read any
+// comic nor use the network.
+func (p *session) dialog(role string, r sandbox.Rules, s setup) (*os.File, func() error, error) {
+	if p.setup.Progress != "" {
+		r.Read = append(r.Read, filepath.Dir(p.setup.Progress)) // For the theme and keys.
 	}
-	conn, wait, err := start(exe, asPicker, r, confined)
+	conn, wait, err := start(p.exe, role, r, p.confined)
 	if err != nil {
-		return "", fmt.Errorf("could not show the file picker: %w", err)
+		return nil, nil, fmt.Errorf("could not show the window: %w", err)
 	}
-	defer conn.Close()
-	s.Roots, s.Servers, s.Start = places, nil, from
+	s.Progress, s.Settings, s.Tinty, s.Scheme = p.setup.Progress, p.setup.Settings, p.setup.Tinty, p.setup.Scheme
 	go json.NewEncoder(conn).Encode(s)
-	var p picked
-	decoded := json.NewDecoder(io.LimitReader(conn, 64<<10)).Decode(&p)
-	if err := wait(); err != nil {
-		return "", fmt.Errorf("the file picker failed: %w", err)
-	}
-	if decoded != nil || p.Path == "" {
-		return "", nil
-	}
-	info, err := os.Stat(p.Path)
+	return conn, wait, nil
+}
+
+// pick lets the user choose a file or a folder, and returns its path. That is
+// empty if the user changed their mind.
+func (p *session) pick(kind ui.PickKind) (string, error) {
+	r := rules(p.exe, setup{}, nil)
+	r.List = []string{"/"} // It can see all names, but not what is in the files.
+	p.mu.Lock()
+	from := p.from
+	p.mu.Unlock()
+	conn, wait, err := p.dialog(asPicker, r, setup{Roots: p.settings.Folders, Start: from, Pick: kind})
 	if err != nil {
 		return "", err
 	}
-	if !filepath.IsAbs(p.Path) || !(info.IsDir() || (info.Mode().IsRegular() && isComic(p.Path))) {
-		return "", errors.New("only folders and CBZ files can be opened")
+	defer conn.Close()
+	var c picked
+	decoded := json.NewDecoder(io.LimitReader(conn, 64<<10)).Decode(&c)
+	if err := wait(); err != nil {
+		return "", fmt.Errorf("the file picker failed: %w", err)
 	}
-	return p.Path, nil
+	if decoded != nil || c.Path == "" {
+		return "", nil
+	}
+	info, err := os.Stat(c.Path)
+	if err != nil {
+		return "", err
+	}
+	file := info.Mode().IsRegular() && kind.Takes(c.Path)
+	if !filepath.IsAbs(c.Path) || !(file || (info.IsDir() && kind != ui.PickScheme)) {
+		return "", errors.New("this cannot be opened")
+	}
+	if p.setFrom(c.Path); file {
+		p.setFrom(filepath.Dir(c.Path))
+	}
+	return c.Path, nil
 }
 
 func isComic(path string) bool { return strings.EqualFold(filepath.Ext(path), ".cbz") }
@@ -254,7 +494,7 @@ func rules(exe string, s setup, servers []config.Server) sandbox.Rules {
 			"/nix/store", "/usr", "/lib", "/lib64", "/etc", "/opt", "/run/opengl-driver", "/run/opengl-driver-32",
 			"/run/systemd/resolve", filepath.Join(home, ".icons"), filepath.Join(home, ".local/share/icons"),
 			"/sys", "/proc", "/dev/urandom", "/dev/random",
-		}, s.Roots),
+		}, s.Roots, s.Beside),
 		Device: []string{"/dev/dri", "/dev/null", "/dev/zero", "/dev/udmabuf"},
 		Socket: []string{waylandSocket()},
 	}

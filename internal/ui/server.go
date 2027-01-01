@@ -29,8 +29,9 @@ const maxListed = 20000
 // Source is a server to read from. Open is called in the background, when the
 // user first looks at the server, and may take a while.
 type Source struct {
-	Name string
-	Open func() (*opds.Client, error)
+	Name  string
+	Fixed bool // it is in the config file
+	Open  func() (*opds.Client, error)
 }
 
 // server is a tab: a whole server, or a pinned page of one.
@@ -48,6 +49,7 @@ type server struct {
 // connection is shared by the tabs of one server.
 type connection struct {
 	Source
+	index   int // in the list that SetSources got
 	client  *opds.Client
 	opening bool
 	err     error
@@ -99,6 +101,7 @@ type folder struct {
 	err     error
 	covers  bool // at least one entry has a cover
 	comics  bool // there are only comics, so this is a series or a list
+	single  bool // a series with only one, which was opened right away
 	grid    grid
 	detail  detail
 
@@ -112,16 +115,17 @@ type folder struct {
 // If restore is set, the tab last used is shown again. Without local folders,
 // that is a server at first.
 func (a *App) SetSources(sources []Source, restore, folders bool) {
-	for _, s := range sources {
-		a.servers = append(a.servers, &server{connection: &connection{Source: s}, tab: button{label: s.Name}})
+	for i, s := range sources {
+		a.servers = append(a.servers, &server{connection: &connection{Source: s, index: i}, tab: button{label: s.Name}})
 	}
 	v := a.progress.View()
 	for _, p := range slices.Concat(a.prefs.config.Pins, v.Pins) {
 		a.addPin(p)
 	}
-	if t := a.prefs.config.StartTab; t != "" {
-		v.Tab = t
-		if _, ok := a.findTab(t); !ok {
+	if t := a.prefs.StartTab; t != "" {
+		if _, ok := a.findTab(t); ok {
+			v.Tab = t
+		} else if t == a.prefs.config.StartTab {
 			a.addProblem(problem{text: fmt.Sprintf("There is no tab %q, which is the start_tab in config.json", t)})
 		}
 	}
@@ -223,7 +227,7 @@ func (a *App) addPin(p settings.Pin) {
 	}
 	for _, s := range a.servers {
 		if s.Name == p.Server && !s.pinned() {
-			a.servers = append(a.servers, &server{connection: s.connection, pin: p, tab: button{label: p.Title}})
+			a.servers = append(a.servers, &server{connection: s.connection, pin: p, tab: button{label: p.Title, lead: true}})
 			return
 		}
 	}
@@ -248,20 +252,35 @@ func (a *App) togglePin(s *server, f *folder) {
 		a.notify("Pinned " + f.title)
 		return
 	}
-	a.changeView(func(v *progress.View) { v.Pins = slices.DeleteFunc(slices.Clone(v.Pins), is) })
-	a.servers = slices.DeleteFunc(a.servers, func(t *server) bool { return t.connection == s.connection && t.pin.Page == f.page })
-	// The tab in use may have moved, or be the one that is gone.
-	at := slices.Index(a.servers, s)
-	if at < 0 {
-		at = slices.IndexFunc(a.servers, func(t *server) bool { return t.connection == s.connection })
-		a.show(at)
+	a.unpin(a.servers[slices.IndexFunc(a.servers, func(t *server) bool { return t.connection == s.connection && t.pin.Page == f.page })])
+}
+
+// unpin removes the tab of a pin.
+func (a *App) unpin(t *server) {
+	pin, open := t.pin, (*server)(nil)
+	if a.source >= 0 {
+		open = a.servers[a.source]
 	}
-	a.source = at
-	text := "Unpinned " + f.title
+	is := func(p settings.Pin) bool { return p.Server == pin.Server && p.Page == pin.Page }
+	a.changeView(func(v *progress.View) { v.Pins = slices.DeleteFunc(slices.Clone(v.Pins), is) })
+	a.servers = slices.DeleteFunc(a.servers, func(o *server) bool { return o == t })
+	// The tab in use may have moved, or be the one that is gone.
+	a.source = slices.Index(a.servers, open)
+	if open == t {
+		a.show(slices.IndexFunc(a.servers, func(o *server) bool { return o.connection == t.connection }))
+	}
+	text := "Unpinned " + pin.Title
 	if slices.ContainsFunc(a.prefs.config.Pins, is) {
 		text += " until you quit; it is in config.json"
+		a.notify(text)
+		return
 	}
-	a.notify(text)
+	a.offer(text, "Undo", func() {
+		a.changeView(func(v *progress.View) {
+			v.Pins = append(slices.DeleteFunc(slices.Clone(v.Pins), is), pin)
+		})
+		a.addPin(pin)
+	})
 }
 
 func (a *App) isPinned(s *server, f *folder) bool {
@@ -272,7 +291,7 @@ func (a *App) isPinned(s *server, f *folder) bool {
 
 // show switches to a server, or to the local library for -1.
 func (a *App) show(source int) {
-	a.source, a.upper = source, false
+	a.source, a.upper, a.resumeAll = source, false, false
 	a.view = viewLibrary
 	if source >= 0 {
 		a.view = viewServer
@@ -289,7 +308,7 @@ func (a *App) show(source int) {
 
 // atTop reports whether there is nothing to go back to.
 func (a *App) atTop() bool {
-	return a.view == viewLibrary || (a.view == viewServer && len(a.servers[a.source].folders) <= 1)
+	return !a.resumeAll && (a.view == viewLibrary || (a.view == viewServer && len(a.servers[a.source].folders) <= 1))
 }
 
 // async runs work in the background, and then what it returns between frames.
@@ -455,6 +474,12 @@ func (a *App) received(f *folder, feed *opds.Feed, err error) {
 	if next, _, _ := nextUnread(len(f.entries), f.state); next >= 0 && f.comics {
 		f.detail.grid.sel(next)
 	}
+	s := f.server
+	if f.comics && len(f.entries) == 1 && f.next == "" && f.about != nil && f.about.IsSeries() && f.entries[0].Stream != "" &&
+		a.view == viewServer && a.servers[a.source] == s && s.folders[len(s.folders)-1] == f {
+		f.single = true
+		a.openRemote(s, f, 0)
+	}
 }
 
 // more loads the next part of a folder if the user is about to see its end.
@@ -530,6 +555,9 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 		}
 	}
 	b.preview = func(box image.Point) *pix.Image { return a.serverCover(s, e, box) }
+	if f.single {
+		b.parent, b.summary = f.title, f.about.Info.Summary
+	}
 	f.grid.sel(i)
 	f.detail.grid.sel(i)
 	a.showBook(b, e.Page)
@@ -641,7 +669,7 @@ func (a *App) layoutServer(gtx layout.Context) {
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			left := a.tabs
 			if len(s.folders) > 1 {
-				left = func(gtx layout.Context) layout.Dimensions { return a.backAndTitle(gtx, f.title) }
+				left = func(gtx layout.Context) layout.Dimensions { return a.backAndWay(gtx, s) }
 			}
 			pin := f != nil && f.page != ""
 			if pin {
@@ -669,6 +697,10 @@ func (a *App) layoutServer(gtx layout.Context) {
 			g := &f.grid
 			if s.canResume() {
 				if h := a.layoutResume(gtx, typing, g, a.serverTiles(s)); h > 0 {
+					h = a.gridTitle(gtx, g, h, "All of "+f.title)
+					if a.resumeAll {
+						return size
+					}
 					defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
 					gtx.Constraints = layout.Exact(gtx.Constraints.Max.Sub(image.Pt(0, h)))
 					if a.view != viewServer || len(s.folders) != 1 {
@@ -729,11 +761,17 @@ func (a *App) folderStatus(f *folder) string {
 	case f.err != nil:
 		return "Cannot load the rest"
 	case f.next != "":
-		return fmt.Sprintf("%d so far", len(f.entries))
-	case len(f.entries) == 1:
-		return "1 entry"
+		return f.count() + " so far"
 	}
-	return fmt.Sprintf("%d entries", len(f.entries))
+	return f.count()
+}
+
+// count says how many there are. What is not a comic may be anything.
+func (f *folder) count() string {
+	if f.comics {
+		return count(len(f.entries), "issue")
+	}
+	return count(len(f.entries), "item")
 }
 
 func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) {
@@ -758,16 +796,16 @@ func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) {
 		img, err = a.cache.Get(pix.Key{Book: e.Thumb, Use: pix.Thumb}, thumbBox(gtx), coverFrom(s, e.Thumb))
 	}
 	if img == nil && (err != nil || e.Thumb == "") {
-		a.nameplate(gtx, e.Info.Title, sub)
+		a.nameplate(gtx, e.Info.Title, sub, f.state(i).part(e.Pages))
 		return
 	}
-	a.thumbnail(gtx, img, err, e.Info.Title, sub)
+	drawPart(gtx, a.thumbnail(gtx, img, err, e.Info.Title, sub), f.state(i).part(e.Pages))
 }
 
 // nameplate is a thumbnail with a title where the cover would be, for what has
 // none. Kavita's libraries, for example, usually have no cover.
-func (a *App) nameplate(gtx layout.Context, title, sub string) {
-	a.thumbnail(gtx, nil, nil, "", sub)
+func (a *App) nameplate(gtx layout.Context, title, sub string, part float32) {
+	drawPart(gtx, a.thumbnail(gtx, nil, nil, "", sub), part)
 	box := thumbBox(gtx)
 	area := image.Rectangle{Max: box}.Add(image.Pt((gtx.Constraints.Max.X-box.X)/2, gtx.Dp(8)))
 	within(gtx, area.Inset(gtx.Dp(8)), func(gtx layout.Context) {
@@ -821,7 +859,7 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 	next, started, read := nextUnread(len(f.entries), f.state)
 	info := f.about.Info
 	t := detailText{title: info.Title, lines: info.Details(), summary: info.Summary, status: a.folderStatus(f)}
-	if t.status == fmt.Sprintf("%d entries", len(f.entries)) || t.status == "1 entry" {
+	if f.loaded && t.status == f.count() {
 		t.status = readCount(read, len(f.entries))
 	}
 	if !f.loaded {
@@ -965,6 +1003,19 @@ func (a *App) tabs(gtx layout.Context) layout.Dimensions {
 	if len(tabs) == 1 {
 		return a.title(gtx, a.tab(tabs[0]).label)
 	}
+	room := -gtx.Dp(8)
+	for _, i := range tabs {
+		room += a.tab(i).width(gtx, a.th) + gtx.Dp(8)
+	}
+	if b := &a.tabList; room > gtx.Constraints.Max.X {
+		b.label = a.tab(a.source).label
+		dims := b.layout(gtx, a.th)
+		if b.clicked {
+			b.clicked = false
+			a.openMenu(gtx.Dp(12), a.tabMenu)
+		}
+		return dims
+	}
 	var row []layout.FlexChild
 	for _, i := range tabs {
 		b := a.tab(i)
@@ -985,20 +1036,41 @@ func (a *App) tabs(gtx layout.Context) layout.Dimensions {
 	return dims
 }
 
+// tabMenu has the tabs when there is no room for them.
+func (a *App) tabMenu() []menuItem {
+	var all []menuItem
+	for _, i := range a.shownTabs() {
+		all = append(all, menuItem{label: a.tab(i).label, active: i == a.source, do: func() { a.show(i) }})
+	}
+	return all
+}
+
 func (a *App) title(gtx layout.Context, s string) layout.Dimensions {
 	l := material.Label(a.th, 18, s)
 	l.MaxLines, l.Font.Weight = 1, font.Bold
 	return layout.Inset{Left: 4, Right: 12}.Layout(gtx, l.Layout)
 }
 
-func (a *App) backAndTitle(gtx layout.Context, s string) layout.Dimensions {
+// backAndWay shows where the user is on a server, as far as there is room.
+func (a *App) backAndWay(gtx layout.Context, s *server) layout.Dimensions {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return a.back.layout(gtx, a.th)
 			})
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.title(gtx, s) }),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			var way []string
+			for _, f := range s.folders {
+				way = append(way, f.title)
+			}
+			text := strings.Join(way, " › ")
+			for len(way) > 1 && labelWidth(gtx, a.th, 18, text)+gtx.Dp(20) > gtx.Constraints.Max.X {
+				way = way[1:]
+				text = "… › " + strings.Join(way, " › ")
+			}
+			return a.title(gtx, text)
+		}),
 	)
 }
 

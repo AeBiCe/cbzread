@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gioui.org/font/gofont"
+	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -31,6 +32,7 @@ import (
 	"cbzread/internal/pix"
 	"cbzread/internal/progress"
 	"cbzread/internal/settings"
+	"cbzread/internal/theme"
 )
 
 // cacheBytes limits the memory used for decoded images.
@@ -57,6 +59,21 @@ type Host struct {
 	// Choose lets the user pick a comic or a folder, and opens that in a new
 	// window. It returns when that is done. It may be nil.
 	Choose func() error
+
+	// The others are about what belongs to the library; see Library. They take the
+	// index of a folder or server, where that matters, and say if the program has
+	// to start again to show the change. Those that open a window return when that
+	// is closed. AddFolder and AddServer may be nil, and then so are all.
+	AddFolder, ForgetFolder, KeepFolder             func(i int) (bool, error)
+	AddServer, EditServer, ForgetServer, KeepServer func(i int) (bool, error)
+	KeepShown                                       func(i int) (bool, error) // add the folder on screen
+	Restart                                         func(i int) (bool, error) // once this window is closed
+	// Schemes are the names of the color schemes that there are, Scheme gets one,
+	// and SchemeFile lets the user pick a file with one. That is nil if they
+	// changed their mind.
+	Schemes    func() ([]string, error)
+	Scheme     func(name string) (*theme.Palette, error)
+	SchemeFile func() (*theme.Palette, error)
 }
 
 // App is the whole user interface. Its methods must be called from one
@@ -80,7 +97,7 @@ type App struct {
 	cancel   context.CancelFunc
 	view     view
 	now      time.Time // of the current frame
-	empty    string    // shown when there are no comics
+	lib      library
 
 	servers []*server
 	source  int // index in servers, or -1 for the local library
@@ -118,6 +135,11 @@ type App struct {
 	issues     detail
 	resume     grid // the comics to continue with
 	upper      bool // the keyboard is in the row of those
+	resumeAll  bool // all of them are shown instead of the library
+	allTiles   button
+	showAll    button
+	tabList    button
+	clear      gesture.Click // the search
 	open       button
 	choosing   bool // the picker is open
 	menu       button
@@ -148,19 +170,20 @@ type App struct {
 
 // New returns the UI and starts looking for comics in roots. If only one comic
 // is found, its page is shown straight away, or the comic itself if roots names
-// its file rather than a folder. The empty text is shown if there are none.
-func New(roots []string, empty string, store *progress.Store, host Host) *App {
+// its file rather than a folder.
+func New(roots []string, store *progress.Store, host Host) *App {
 	th := material.NewTheme()
 	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
 	a := &App{
-		host: host, th: th, empty: empty, progress: store, scanning: true,
+		host: host, th: th, progress: store, scanning: true,
 		back: button{label: "Back", action: keys.Back}, thumbs: button{label: "Thumbnails", action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
 		mode: button{more: true, tip: "How to show the pages", drop: 1}, full: button{icon: fourCorners, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
 		previous: button{label: "Previous issue", action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
-		open: button{label: "Open…", action: keys.Open}, menu: button{icon: bars, tip: "Menu", action: keys.Menu},
-		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, tip: "Look for changes", action: keys.Refresh},
-		resume: grid{tiles: true},
+		open:     button{icon: drawFolder, tip: "Open a comic or folder", action: keys.Open, drop: 4},
+		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: bars, tip: "Menu", action: keys.Menu},
+		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, tip: "Look for changes", action: keys.Refresh, drop: 5},
+		resume: grid{tiles: true}, lib: newLibrary(),
 	}
 	if bubbles.Available {
 		a.find = bubbles.Find
@@ -259,20 +282,14 @@ func (a *App) syncLibrary() (scanning bool) {
 	}
 	a.comics = len(found)
 	a.library = comic.GroupSeries(found)
-	a.shown = a.shown[:0]
-	at, gone := 0, open != ""
+	a.shown = a.arrange()
+	gone := open != ""
 	for i, s := range a.library {
 		if s.Name == open {
 			a.series, gone = i, false
 		}
-		if s.Matches(a.search.Text()) {
-			if s.Name == selected {
-				at = len(a.shown)
-			}
-			a.shown = append(a.shown, i)
-		}
 	}
-	a.covers.selected = at
+	a.covers.selected = max(slices.IndexFunc(a.shown, func(i int) bool { return a.library[i].Name == selected }), 0)
 	if gone {
 		// Its comics may have been moved or deleted since.
 		a.series = 0
@@ -290,12 +307,13 @@ func (a *App) syncLibrary() (scanning bool) {
 func (a *App) Layout(gtx layout.Context) {
 	a.runPosted()
 	tipKeys, a.now = a.in.keys, gtx.Now
+	gtx.Metric.PxPerSp *= textScale(a.prefs.TextSize)
 	scanning := a.syncLibrary()
 	if !scanning && !a.started {
 		a.started = true
 		if a.comics == 1 && a.view == viewLibrary {
 			a.openSeries(0)
-			if a.openComic(a.library[0], 0) && len(a.roots) == 1 && isFile(a.roots[0]) {
+			if a.view == viewComic && len(a.roots) == 1 && isFile(a.roots[0]) {
 				a.readOn()
 			}
 		}
@@ -314,9 +332,13 @@ func (a *App) Layout(gtx layout.Context) {
 		defer a.layoutMenu(gtx)
 		gtx = gtx.Disabled()
 	}
+	paint.Fill(gtx.Ops, colBg)
+	if a.lib.Wrong != "" {
+		a.layoutWrong(gtx)
+		return
+	}
 	a.globalKeys(gtx)
 	a.sourceKeys(gtx)
-	paint.Fill(gtx.Ops, colBg)
 	switch a.view {
 	case viewLibrary:
 		a.layoutLibrary(gtx, scanning)
@@ -430,8 +452,12 @@ func (a *App) goBack() {
 		a.saveProgress(time.Time{}, true)
 		a.pages.grid.sel(a.reader.page)
 		a.view = viewComic
+	case viewLibrary:
+		a.resumeAll, a.upper = false, false
 	case viewServer:
-		if s := a.servers[a.source]; !a.atTop() {
+		if s := a.servers[a.source]; a.resumeAll {
+			a.resumeAll, a.upper = false, false
+		} else if !a.atTop() {
 			a.pop(s)
 		}
 	case viewComic:
@@ -439,10 +465,18 @@ func (a *App) goBack() {
 		a.view = a.from
 		a.host.SetTitle("cbzread")
 		if a.view == viewServer {
-			a.refresh(a.servers[a.source])
+			s := a.servers[a.source]
+			if n := len(s.folders); n > 1 && s.folders[n-1].single {
+				a.pop(s) // That page has nothing more to show.
+			} else {
+				a.refresh(s)
+			}
+		} else if a.view == viewLibrary {
+			a.filter()
 		}
 	case viewSeries:
 		a.view = viewLibrary
+		a.filter() // What was read can change the order.
 	case viewProblems:
 		a.view = a.problemsFrom
 	}
@@ -451,9 +485,14 @@ func (a *App) goBack() {
 
 func thumbKey(path string) pix.Key { return pix.Key{Book: path, Use: pix.Thumb} }
 
+// openSeries shows the page of a series, or that of the comic if there is only one.
 func (a *App) openSeries(i int) {
 	a.series = i
 	a.issues = newDetail(0)
+	if len(a.library[i].Issues) == 1 {
+		a.openComic(a.library[i], 0)
+		return
+	}
 	if next, _, _ := nextUnread(len(a.library[i].Issues), a.stateOf(a.library[i])); next >= 0 {
 		a.issues.grid.sel(next)
 	}
@@ -488,6 +527,9 @@ func (a *App) openComic(s comic.Series, i int) bool {
 		open:     func(i int) bool { return a.openComic(s, i) },
 	}
 	b.preview = func(image.Point) *pix.Image { return a.cache.Peek(thumbKey(e.Path)) }
+	if all := a.besides(e); all != nil && len(s.Issues) == 1 {
+		b.shelf = all
+	}
 	a.issues.grid.sel(i)
 	a.showBook(b, page)
 	return true
@@ -543,14 +585,16 @@ func coverFetch(path string) pix.Fetch {
 // openBook is the comic being read, with the page dimensions known so far.
 type openBook struct {
 	comic.Book
-	cancel context.CancelFunc
-	save   func(page int) error // remembers the page last read
-	shelf  *shelf               // nil if there is none
-	mark   func(read bool)      // as read or unread
-	folder *folder              // of a server, or nil
-	series string               // what it belongs to; see SeriesView
-	hold   func() bool          // whether to wait with saving; it may be nil
-	known  func() int           // the page last read, or -1
+	cancel  context.CancelFunc
+	save    func(page int) error // remembers the page last read
+	shelf   *shelf               // nil if there is none
+	mark    func(read bool)      // as read or unread
+	folder  *folder              // of a server, or nil
+	series  string               // what it belongs to; see SeriesView
+	parent  string               // the series of which it is the only one, or empty
+	summary string               // of that
+	hold    func() bool          // whether to wait with saving; it may be nil
+	known   func() int           // the page last read, or -1
 	// preview shows a cover until the first page has loaded. It may be nil.
 	preview func(box image.Point) *pix.Image
 

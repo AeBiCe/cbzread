@@ -33,14 +33,14 @@ func runPicker() {
 			app.MinSize(760, 600)(m, c)
 			app.MaxSize(760, 600)(m, c)
 		}
-		w.Option(app.Title("Open a comic or a folder"), size)
-		p := ui.NewPicker(s.Start, s.Roots, w.Invalidate, func(path string) {
+		w.Option(app.Title(s.Pick.Title()), size)
+		p := ui.NewPicker(s.Pick, s.Start, s.Roots, w.Invalidate, func(path string) {
 			if path != "" {
 				json.NewEncoder(parent).Encode(picked{path})
 			}
 			w.Perform(system.ActionClose)
 		})
-		p.Configure(s.Settings, store.View().Settings, ui.Schemes{Tinty: s.Tinty, Config: s.Scheme})
+		p.Configure(s.Settings, store.View(), ui.Schemes{Tinty: s.Tinty, Config: s.Scheme})
 		var ops op.Ops
 		for {
 			switch e := w.Event().(type) {

@@ -9,7 +9,7 @@ import (
 
 func TestSettings(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "config.json")
-	if c, err := Load(name); err != nil || c.BlurThumbnails != nil {
+	if c, _, err := Load(name); err != nil || c.BlurThumbnails != nil {
 		t.Errorf("no file: %+v, %v", c, err)
 	}
 	t.Setenv("HOME", "/home/me")
@@ -30,7 +30,7 @@ func TestSettings(t *testing.T) {
 		`{"foldres": []}`:                         "foldres",
 	} {
 		os.WriteFile(name, []byte(text), 0o600)
-		c, err := Load(name)
+		c, _, err := Load(name)
 		if (wrong == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), wrong)) {
 			t.Errorf("%s: %v", text, err)
 		}
