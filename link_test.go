@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"cbzread/internal/config"
 	"cbzread/internal/theme"
@@ -62,6 +66,61 @@ func TestLink(t *testing.T) {
 		t.Error(err)
 	}
 	release <- true
+}
+
+// TestFlood is what a reader that was taken over could do.
+func TestFlood(t *testing.T) {
+	parent, reader := net.Pipe()
+	defer reader.Close()
+	var running, most atomic.Int32
+	ended := make(chan error, 1)
+	go func() {
+		ended <- serve(parent, setup{}, func(int) (string, error) {
+			most.Store(max(most.Load(), running.Add(1)))
+			select {} // Never done.
+		}, nil, nil)
+	}()
+	json.NewDecoder(reader).Decode(&setup{})
+	reader.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	for range 1000 {
+		if _, err := reader.Write([]byte(`{"ID": 1, "Address": true}` + "\n")); err != nil {
+			break
+		}
+	}
+	if n := running.Load(); n == 0 || n > mostRequests {
+		t.Errorf("%d requests at once", n)
+	}
+
+	// One that never ends.
+	parent, reader = net.Pipe()
+	defer reader.Close()
+	go func() { ended <- serve(parent, setup{}, nil, nil, nil) }()
+	json.NewDecoder(reader).Decode(&setup{})
+	go func() {
+		for {
+			if _, err := reader.Write(bytes.Repeat([]byte(" "), 512)); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("no error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("it is still reading")
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	all := []string{"HOME=/h", "WAYLAND_DISPLAY=w", "LC_TIME=C", "MESA_X=1", "https_proxy=p", "AWS_SECRET_ACCESS_KEY=s", "PASS=LC_ALL", "HOMEX=1"}
+	if got := environment(all, true); !slices.Equal(got, all[:5]) {
+		t.Errorf("reader: %v", got)
+	}
+	if got := environment(all, false); !slices.Equal(got, all[:4]) {
+		t.Errorf("picker: %v", got)
+	}
 }
 
 func TestRules(t *testing.T) {

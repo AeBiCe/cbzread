@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/url"
@@ -155,6 +156,7 @@ func start(exe, role string, r sandbox.Rules, confined bool) (conn *os.File, wai
 	cmd.Env = append(os.Environ(), roleMark+"="+role)
 	wait = cmd.Wait
 	if confined {
+		cmd.Env = append(environment(os.Environ(), role == asReader), roleMark+"="+role)
 		// The graphics driver may not write there anyway.
 		cmd.Env = append(cmd.Env, "MESA_SHADER_CACHE_DISABLE=true")
 		wait, err = sandbox.Start(cmd, r)
@@ -166,6 +168,30 @@ func start(exe, role string, r sandbox.Rules, confined bool) (conn *os.File, wai
 		return nil, nil, err
 	}
 	return conn, wait, nil
+}
+
+// environment leaves out the variables that the window and the network do not
+// need, because some people keep secrets there.
+func environment(all []string, network bool) []string {
+	names := []string{
+		"HOME", "LANG", "LANGUAGE", "LOCALE_ARCHIVE", "TZ", "TZDIR", "WAYLAND_DISPLAY", "WAYLAND_DEBUG",
+		"XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+		"XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "LD_LIBRARY_PATH", "DRI_PRIME", "GODEBUG", "GOMAXPROCS", "GOMEMLIMIT", "GOTRACEBACK",
+	}
+	// Locale, mouse pointer, keyboard, and graphics drivers.
+	prefixes := []string{"LC_", "XCURSOR_", "XKB_", "MESA_", "LIBGL_", "EGL_", "__EGL_", "__GL_", "__GLX_", "__NV_", "GBM_", "GALLIUM_"}
+	if network {
+		names = append(names, "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "NIX_SSL_CERT_FILE", "RES_OPTIONS", "LOCALDOMAIN")
+	}
+	var some []string
+	for _, v := range all {
+		name, _, _ := strings.Cut(v, "=")
+		if slices.Contains(names, name) || slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
+			some = append(some, v)
+		}
+	}
+	return some
 }
 
 // pick lets the user choose a comic or a folder, and returns its path. That is
@@ -184,7 +210,7 @@ func pick(exe string, s setup, places []string, from string, confined bool) (str
 	s.Roots, s.Servers, s.Start = places, nil, from
 	go json.NewEncoder(conn).Encode(s)
 	var p picked
-	decoded := json.NewDecoder(conn).Decode(&p)
+	decoded := json.NewDecoder(io.LimitReader(conn, 64<<10)).Decode(&p)
 	if err := wait(); err != nil {
 		return "", fmt.Errorf("the file picker failed: %w", err)
 	}

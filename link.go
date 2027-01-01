@@ -129,10 +129,18 @@ func (l *link) ask(r request) (string, error) {
 	return a.Address, nil
 }
 
+// A reader that was taken over could otherwise use up the parent's memory. A real
+// one only asks for the address of a server or for a picker now and then.
+const (
+	mostRequests = 16
+	longRequest  = 4096 // bytes
+)
+
 // serve answers the reader's requests until it ends, and passes on tinty's
 // schemes.
 func serve(rw io.ReadWriter, s setup, address func(int) (string, error), choose func() error, tinty <-chan theme.Palette) error {
-	enc, dec := json.NewEncoder(rw), json.NewDecoder(rw)
+	limited := &io.LimitedReader{R: rw}
+	enc, dec := json.NewEncoder(rw), json.NewDecoder(limited)
 	if err := enc.Encode(s); err != nil {
 		return err
 	}
@@ -148,12 +156,16 @@ func serve(rw io.ReadWriter, s setup, address func(int) (string, error), choose 
 		}
 	}()
 	choosing := make(chan struct{}, 1)
+	running := make(chan struct{}, mostRequests)
 	for {
+		running <- struct{}{}
 		var r request
+		limited.N = longRequest
 		if err := dec.Decode(&r); err != nil {
 			return err
 		}
 		go func() {
+			defer func() { <-running }()
 			a := reply{ID: r.ID}
 			var err error
 			if r.Address {
