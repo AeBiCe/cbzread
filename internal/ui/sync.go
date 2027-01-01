@@ -102,6 +102,11 @@ func (a *App) continueAt(page int) {
 	case a.view == viewComic:
 		a.saved = page
 		a.pages.grid.sel(a.resumePage())
+	case a.view == viewReader && a.place.looking && !a.place.again:
+		a.saved = page
+		if !a.finished() {
+			a.place.back = page
+		}
 	case a.view == viewReader && a.reader.page == a.startPage:
 		a.saved = page
 		a.startReading(a.resumePage())
@@ -216,7 +221,7 @@ func (a *App) continueEntry(s *server, e opds.Entry) {
 	if e.Stream != "" {
 		i := slices.IndexFunc(s.resume.entries, func(o opds.Entry) bool { return o.Stream == e.Stream })
 		a.openRemote(s, s.resume, i)
-		a.startReading(a.resumePage())
+		a.readOn()
 		return
 	}
 	f := &folder{title: e.Info.Title, page: s.client.Reference(e.Feed), about: &e, load: func(ctx context.Context) (*opds.Feed, error) {
@@ -234,7 +239,7 @@ func (a *App) continueEntry(s *server, e opds.Entry) {
 		}
 		if f.then = nil; f.comics && next >= 0 {
 			a.openRemote(s, f, next)
-			a.startReading(a.resumePage())
+			a.readOn()
 		}
 	}
 	a.push(s, f)
@@ -249,9 +254,9 @@ func (a *App) markFolder(s *server, f *folder, read bool) {
 		return
 	}
 	f.marking = nil
-	for i := range f.entries {
-		if e := f.entries[i]; e.Stream != "" && (e.Finished != read || (!read && e.Page >= 0)) {
-			a.markRemote(s, f, i, read)
-		}
+	all := make([]int, len(f.entries))
+	for i := range all {
+		all[i] = i
 	}
+	a.markRemote(s, f, read, all...)
 }

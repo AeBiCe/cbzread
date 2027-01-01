@@ -16,6 +16,7 @@ type keyInput struct {
 	// The first of two chords, and when it was pressed.
 	first   keys.Chord
 	pressed time.Time
+	last    keys.Chord // that led to an action
 }
 
 // between is how much time there may be between two chords that belong together.
@@ -67,7 +68,7 @@ func (in *keyInput) read(gtx layout.Context, typing bool, actions []keys.Action)
 		}
 		c, _ := keys.Pressed(name, mods)
 		first := in.first
-		in.first = keys.Chord{}
+		in.first, in.last = keys.Chord{}, c
 		if waiting {
 			for _, u := range uses {
 				if u.key.Double() && u.key.First == first && u.key.Then == c {

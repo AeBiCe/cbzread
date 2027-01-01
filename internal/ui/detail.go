@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"image"
-	"log"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -43,7 +42,7 @@ type detailText struct {
 	summary string
 	action  string    // on the main button; empty for none
 	status  string    // in the corner
-	buttons []*button // after the one to go back
+	buttons []*button // on the right
 }
 
 // layoutDetail draws a detail page. It returns the grid cell that was opened,
@@ -52,7 +51,7 @@ func (a *App) layoutDetail(gtx layout.Context, d *detail, text detailText,
 	cover func(box image.Point) (*pix.Image, error), n int, cell func(gtx layout.Context, i int)) int {
 	half := gtx.Constraints.Max.Y / 2
 	open := -1
-	a.withHeader(gtx, "", text.status, append([]*button{&a.back}, text.buttons...), func(gtx layout.Context) {
+	a.withHeader(gtx, "", text.status, []*button{&a.back}, text.buttons, func(gtx layout.Context) {
 		view := gtx.Constraints.Max
 		// The header is above, so the window's middle is less than half way.
 		top := max(view.Y-half, 0)
@@ -194,18 +193,19 @@ func (a *App) layoutSeries(gtx layout.Context) {
 			text.action += " #" + number
 		}
 	}
-	if a.message != "" {
-		text.status = a.message
-	}
 	a.markAll.label = markLabel("all ", read == len(s.Issues))
 	if next >= 0 {
 		text.buttons = []*button{&a.markAll}
 	}
-	marking := a.markAll.clicked && next >= 0
+	marking, reading := a.markAll.clicked && next >= 0, false
 	for {
-		action, ok := a.in.next(gtx, keys.Mark, keys.MarkAll)
+		action, ok := a.in.next(gtx, keys.Mark, keys.MarkAll, keys.Continue)
 		if !ok {
 			break
+		}
+		if action == keys.Continue {
+			reading = true
+			continue
 		}
 		if e := s.Issues[a.issues.grid.selected]; action == keys.Mark {
 			a.markLocal(!a.readState(e).finished, e)
@@ -237,10 +237,10 @@ func (a *App) layoutSeries(gtx layout.Context) {
 		a.openComic(s, open)
 	case a.markAll.clicked:
 		a.host.Invalidate() // It is handled in the next frame.
-	case a.issues.read.clicked:
+	case (a.issues.read.clicked || reading) && next >= 0:
 		a.issues.grid.sel(next)
 		if a.openComic(s, next) {
-			a.startReading(a.resumePage())
+			a.readOn()
 		}
 	case a.back.clicked:
 		a.goBack()
@@ -263,25 +263,52 @@ func (a *App) readState(e comic.Entry) reading {
 	return reading{e.Err == nil, page, page == e.Pages-1}
 }
 
-// markLocal marks comics as read, or as never opened.
+// markLocal marks comics as read, or as never opened, and offers to undo that.
 func (a *App) markLocal(read bool, es ...comic.Entry) {
 	last, ids := map[string]int{}, []string{}
+	what := ""
 	for _, e := range es {
-		if e.ID != "" {
+		if state := a.readState(e); e.ID != "" && (state.finished != read || (!read && state.page >= 0)) {
 			last[e.ID] = e.Pages - 1
 			ids = append(ids, e.ID)
+			what = e.Info.IssueName()
 		}
 	}
+	if len(ids) == 0 {
+		return
+	}
+	before := a.progress.Snapshot(ids...)
 	err := error(nil)
 	if read {
 		err = a.progress.Finish(last)
 	} else {
 		err = a.progress.Clear(ids...)
 	}
-	if err != nil {
-		log.Print("could not save progress: ", err)
-	}
+	a.offer(markedText(len(ids), what, read), "Undo", func() {
+		a.progressSaved(a.progress.Restore(before))
+		a.updatePlace()
+	})
+	a.updatePlace()
+	a.progressSaved(err)
 	a.host.Invalidate()
+}
+
+// updatePlace takes over what is known about the open comic.
+func (a *App) updatePlace() {
+	if a.book != nil && a.view == viewComic {
+		a.saved = a.book.known()
+	}
+}
+
+// markedText says what was marked. The name is for a single one.
+func markedText(n int, name string, read bool) string {
+	if n != 1 {
+		name = count(n, "issue")
+	}
+	if read {
+		return "Marked " + name + " as read"
+	}
+	return "Marked " + name + " as unread"
 }
 
 func markLabel(what string, read bool) string {
@@ -351,9 +378,13 @@ func readCount(read, all int) string {
 
 func (a *App) layoutComic(gtx layout.Context) {
 	for {
-		action, ok := a.in.next(gtx, keys.Blur, keys.Mark)
+		action, ok := a.in.next(gtx, keys.Blur, keys.Mark, keys.Continue)
 		if !ok {
 			break
+		}
+		if action == keys.Continue {
+			a.readOn()
+			return
 		}
 		if action == keys.Mark {
 			a.mark.clicked = true
@@ -364,13 +395,9 @@ func (a *App) layoutComic(gtx layout.Context) {
 	b := a.book
 	if a.mark.clicked {
 		a.mark.clicked = false
-		read := a.saved != b.PageCount()-1
-		if a.saved = -1; read {
-			a.saved = b.PageCount() - 1
-		}
-		b.mark(read)
+		b.mark(!a.finished())
 	}
-	a.mark.label = markLabel("", a.saved == b.PageCount()-1)
+	a.mark.label = markLabel("", a.finished())
 	info := b.Info()
 	text := detailText{
 		title: info.Name(), lines: info.Details(), summary: info.Summary,
@@ -379,7 +406,7 @@ func (a *App) layoutComic(gtx layout.Context) {
 	}
 	if a.saved >= 0 {
 		text.action = fmt.Sprintf("Continue from page %d", a.saved+1)
-		if a.resumePage() != a.saved {
+		if a.finished() {
 			text.action = "Read again"
 		}
 	}
@@ -406,11 +433,11 @@ func (a *App) layoutComic(gtx layout.Context) {
 	})
 	switch {
 	case open >= 0:
-		a.startReading(open)
+		a.lookAt(open)
 	case a.mark.clicked:
 		a.host.Invalidate() // It is handled in the next frame.
 	case a.pages.read.clicked:
-		a.startReading(a.resumePage())
+		a.readOn()
 	case a.back.clicked:
 		a.goBack()
 	}

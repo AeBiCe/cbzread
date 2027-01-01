@@ -72,6 +72,7 @@ type driver struct {
 	full   int
 	layout func(layout.Context) // instead of a's
 	quit   int
+	still  bool // time does not pass
 }
 
 func newDriver(t *testing.T, roots ...string) *driver {
@@ -90,7 +91,9 @@ func newDriver(t *testing.T, roots ...string) *driver {
 }
 
 func (d *driver) frame() {
-	d.now = d.now.Add(16 * time.Millisecond)
+	if !d.still {
+		d.now = d.now.Add(16 * time.Millisecond)
+	}
 	d.ops.Reset()
 	draw := d.a.Layout
 	if d.layout != nil {
@@ -106,7 +109,7 @@ func (d *driver) frame() {
 // settle draws frames until nothing is loading.
 func (d *driver) settle() {
 	d.t.Helper()
-	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		d.frame()
 		time.Sleep(2 * time.Millisecond)
 		d.a.mu.Lock()
@@ -121,7 +124,8 @@ func (d *driver) settle() {
 			}
 		}
 	}
-	d.t.Fatal("never settled")
+	r := &d.a.reader
+	d.t.Fatalf("never settled: cache idle %v, pending %d, gliding %v %v, %+v", d.a.cache.Idle(), d.a.pending.Load(), r.glideX.moving(), r.glideY.moving(), r.strip.Position)
 }
 
 // settlePicker draws frames until the picker has listed its folder.
@@ -179,6 +183,34 @@ func (d *driver) clickButton(b *button) {
 		}
 	}
 	d.t.Fatal("button not found")
+}
+
+// tap finds a button anywhere in the window and clicks it.
+func (d *driver) tap(b *button) {
+	d.t.Helper()
+	try := func(x, y float32) bool {
+		d.queue(mouse(pointer.Move, 0, x, y))
+		d.frame()
+		if !b.click.Hovered() {
+			return false
+		}
+		d.still = false
+		d.click(x, y)
+		return true
+	}
+	d.still = true
+	defer func() { d.still = false }()
+	w, h := float32(d.size.X), float32(d.size.Y)
+	for _, rows := range [][2]float32{{26, 27}, {h - 200, h}, {8, h}} {
+		for y := rows[0]; y < rows[1]; y += 14 {
+			for x := w - 8; x > 0; x -= 12 {
+				if try(x, y) {
+					return
+				}
+			}
+		}
+	}
+	d.t.Fatalf("there is no button %q", b.label)
 }
 
 // typeText sends text the way a window does: a key press, then the text.
@@ -312,7 +344,7 @@ func TestBrowsing(t *testing.T) {
 	d.want("back to the series", viewSeries, 0)
 
 	// Finish the first issue; the series then continues with the second.
-	d.press(key.NameHome, key.NameReturn, key.NameReturn, key.NameEnd, key.NameEscape)
+	d.press(key.NameHome, key.NameReturn, key.NameReturn, key.NameEnd, key.NameRightArrow, key.NameEscape)
 	button(pages, "Read again")
 	d.press(key.NameEscape)
 	button(issues, "Continue #2")
@@ -336,7 +368,7 @@ func TestBrowsing(t *testing.T) {
 	button(issues, "")
 	d.press(key.NameReturn)
 	d.want("broken comic", viewSeries, 0)
-	if d.a.message == "" {
+	if d.a.notice.text == "" {
 		t.Error("no message for a broken comic")
 	}
 }

@@ -39,7 +39,7 @@ func (a *App) Configure(config settings.Settings, schemes Schemes, wrong []strin
 	s.schemes.colors(s.Theme).use(a.th)
 	for _, w := range wrong {
 		log.Print(w)
-		a.addProblem(problem{w, false})
+		a.addProblem(problem{text: w})
 	}
 }
 
@@ -149,6 +149,16 @@ func (a *App) setKeys(b keys.Bindings) {
 		v.Keys = all
 	})
 	a.host.Invalidate()
+}
+
+// offerKeys shows a message with a button to go back to the keys as they are now.
+func (a *App) offerKeys(text string) {
+	session, stored := maps.Clone(a.prefs.session), a.progress.View().Keys
+	a.offer(text, "Undo", func() {
+		a.prefs.session = session
+		a.in.keys = a.prefs.keyMap()
+		a.changeView(func(v *progress.View) { v.Keys = stored })
+	})
 }
 
 func (a *App) resetKeys() {

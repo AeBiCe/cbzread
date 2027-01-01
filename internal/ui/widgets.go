@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -55,9 +56,11 @@ type button struct {
 	label string
 	// icon is drawn instead of the label. It may be nil.
 	icon    func(gtx layout.Context, r image.Rectangle, c color.NRGBA)
-	primary bool // the main action of the page
-	small   bool // as high as others, although it is primary
-	active  bool // stands for what is being shown
+	primary bool        // the main action of the page
+	small   bool        // as high as others, although it is primary
+	active  bool        // stands for what is being shown
+	accent  bool        // has the accent color, but only in its text
+	action  keys.Action // what it does, if there is a key for that as well
 	click   gesture.Click
 	clicked bool // in the current frame
 }
@@ -71,6 +74,8 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	inset := layout.Inset{Top: 6, Bottom: 6, Left: 14, Right: 14}
 	if b.primary {
 		l.Color, l.Font.Weight = colOnAccent, font.Bold
+	} else if b.accent {
+		l.Color, l.Font.Weight = colAccent, font.Bold
 	}
 	if b.primary && !b.small {
 		l.TextSize = 16
@@ -139,10 +144,10 @@ func (a *App) header(gtx layout.Context, title, status string, left, right []*bu
 }
 
 // withHeader draws a header with the rest of the window as body below it.
-func (a *App) withHeader(gtx layout.Context, title, status string, buttons []*button, body func(gtx layout.Context)) {
+func (a *App) withHeader(gtx layout.Context, title, status string, left, right []*button, body func(gtx layout.Context)) {
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.header(gtx, title, status, buttons, []*button{&a.menu})
+			return a.header(gtx, title, status, left, append(slices.Clone(right), &a.menu))
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			body(gtx)

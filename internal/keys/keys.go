@@ -32,6 +32,7 @@ const (
 	Fullscreen Action = "fullscreen"
 	Help       Action = "help"
 	Settings   Action = "settings"
+	Undo       Action = "undo"
 
 	Search       Action = "search"
 	NextTab      Action = "next_tab"
@@ -104,6 +105,7 @@ var Groups = []Group{
 		{Back, "Go back; in the library, quit", anywhere, "q,Backspace"},
 		{Quit, "Quit", anywhere, "Ctrl+q"},
 		{Fullscreen, "Full screen", anywhere, "f,F11"},
+		{Undo, "Undo, while a message offers it", anywhere, "Ctrl+z"},
 	}},
 	{"Move", []Info{
 		{Left, "Left, or previous page", anywhere, "Left,h"},
@@ -124,7 +126,7 @@ var Groups = []Group{
 		{Search, "Search", covers, "/,Ctrl+f"},
 		{NextTab, "Next tab", covers, "Tab"},
 		{PreviousTab, "Previous tab", covers, "Shift+Tab"},
-		{Continue, "Continue the comic read last", covers, "c"},
+		{Continue, "Continue reading", browsing, "c"},
 		{Open, "Open a comic or folder", covers, "o"},
 		{Refresh, "Look for changes", browsing, "r"},
 		{Pin, "Pin a server's page as a tab", browsing, "p"},

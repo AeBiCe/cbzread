@@ -91,8 +91,11 @@ type reader struct {
 	last     f32.Point
 	pressed  bool
 	dragging bool
-	wheel    float32   // wheel movement towards the next page turn
-	hold     time.Time // no page turns by wheel before this
+	scrolled bool                     // the strip, in this frame
+	wheel    float32                  // wheel movement towards the next page turn
+	fingers  map[pointer.ID]f32.Point // on the screen
+	spread   float32                  // how far two of them were apart
+	hold     time.Time                // no page turns by wheel before this
 
 	base int // width of the strip at 100% zoom in the last frame
 
@@ -100,6 +103,8 @@ type reader struct {
 	pane     grid // thumbnails beside the page
 
 	guide guide
+	// failed is why there is no page to show, if that is so.
+	failed error
 
 	slider  gesture.Drag
 	topTag  bool
@@ -179,7 +184,7 @@ func (a *App) layoutReader(gtx layout.Context) {
 			a.thumbnail(gtx, img, err, fmt.Sprint(i+1), "")
 		})
 		if clicked >= 0 {
-			r.jump(clicked)
+			a.jumpTo(clicked)
 			a.host.Invalidate()
 		}
 	})
@@ -199,7 +204,9 @@ func (a *App) layoutReading(gtx layout.Context) {
 
 	area := clip.Rect{Max: view}.Push(gtx.Ops)
 	a.animate(gtx)
-	r.guide.areas = r.guide.areas[:0]
+	a.place.scrolled = a.place.scrolled || r.scrolled
+	r.scrolled = false
+	r.guide.areas, r.failed = r.guide.areas[:0], nil
 	if r.mode == webtoon {
 		a.layoutStrip(gtx)
 	} else {
@@ -218,7 +225,16 @@ func (a *App) layoutReading(gtx layout.Context) {
 		pointer.CursorAllScroll.Add(gtx.Ops)
 	}
 	area.Pop()
+	if r.failed != nil {
+		a.failure(gtx, fmt.Sprintf("Cannot show page %d", r.page+1), r.failed.Error(), &a.retry)
+		if a.retry.clicked {
+			a.retry.clicked = false
+			a.cache.Retry()
+			a.host.Invalidate()
+		}
+	}
 	a.layoutNext(gtx)
+	a.layoutBackTo(gtx)
 
 	if !r.showBar {
 		h := gtx.Dp(3)
@@ -305,7 +321,7 @@ func (a *App) sliderInput(gtx layout.Context) {
 		n := a.book.PageCount()
 		page := int(min(max(at, 0), 1)*float32(n-1) + 0.5)
 		if first, last := a.spread(r.page); page < first || page > last {
-			r.jump(page)
+			a.jumpTo(page)
 		}
 	}
 }
@@ -396,7 +412,7 @@ func (a *App) layoutPage(gtx layout.Context) {
 	}
 	switch {
 	case img == nil && img2 == nil && err != nil:
-		a.centered(gtx, fmt.Sprintf("Cannot show page %d\n%v", first+1, err))
+		r.failed = err
 	case img == nil && img2 == nil:
 		a.centered(gtx, fmt.Sprintf("Loading page %d", first+1))
 	case last == first:
@@ -542,6 +558,7 @@ func (a *App) layoutStrip(gtx layout.Context) {
 func (r *reader) move(x, y int) {
 	r.pan.X -= float32(x)
 	if r.mode == webtoon {
+		r.scrolled = r.scrolled || y != 0
 		r.strip.Position.Offset += y
 		r.strip.Position.BeforeEnd = true
 	} else {
@@ -565,6 +582,7 @@ func (a *App) animate(gtx layout.Context) {
 // when zoomed in starts at the end of the page if fromEnd is set.
 func (a *App) turn(n int, fromEnd bool) {
 	r := &a.reader
+	a.place.looking = false
 	first, last := a.spread(r.page)
 	to := last + 1
 	if n < 0 {
@@ -654,9 +672,9 @@ func (a *App) readerKeys(gtx layout.Context) {
 		case keys.PageUp:
 			a.scrollY(-screen)
 		case keys.First:
-			r.jump(0)
+			a.jumpTo(0)
 		case keys.Last:
-			r.jump(a.book.PageCount() - 1)
+			a.jumpTo(a.book.PageCount() - 1)
 		case keys.OnePage:
 			a.setMode(paged)
 		case keys.TwoPages:
@@ -740,8 +758,20 @@ func (a *App) readerPointer(gtx layout.Context) {
 			r.pressed = e.Source == pointer.Touch || e.Buttons.Contain(pointer.ButtonPrimary)
 			r.dragging, r.press, r.last = false, e.Position, e.Position
 			r.stop()
+			if e.Source == pointer.Touch {
+				if r.fingers == nil {
+					r.fingers = map[pointer.ID]f32.Point{}
+				}
+				if r.fingers[e.PointerID] = e.Position; len(r.fingers) > 1 {
+					r.pressed, r.spread = false, 0 // Two fingers zoom.
+				}
+			}
 		case pointer.Drag:
-			// Without anything to move, a shaky click is still a click.
+			if r.pinch(e) {
+				a.zoomPinch(gtx)
+				continue
+			}
+			// Without anything to move, this may be a swipe or a shaky click.
 			if !r.pressed || (r.mode != webtoon && r.room == f32.Point{}) {
 				continue
 			}
@@ -756,16 +786,63 @@ func (a *App) readerPointer(gtx layout.Context) {
 				r.last = r.last.Sub(layout.FPt(d))
 			}
 		case pointer.Release:
-			if r.pressed && !r.dragging && !a.clickBubble(gtx, e.Position.Round()) {
-				a.clickPage(e.Position.X / view.X)
+			delete(r.fingers, e.PointerID)
+			moved := e.Position.Sub(r.press)
+			switch {
+			case !r.pressed:
+			case r.isSwipe(gtx, moved):
+				a.turn(-sign(moved.X), false)
+			case r.dragging || moved.X*moved.X+moved.Y*moved.Y > float32(gtx.Dp(24)*gtx.Dp(24)):
+			case !a.clickBubble(gtx, r.press.Round()):
+				a.clickPage(r.press.X / view.X)
 			}
 			r.pressed, r.dragging = false, false
 		case pointer.Cancel:
+			clear(r.fingers)
 			r.pressed, r.dragging = false, false
 		case pointer.Scroll:
 			a.wheel(gtx, e)
 		}
 	}
+}
+
+// isSwipe reports whether a movement turns the page: sideways, if the page itself
+// cannot move that way.
+func (r *reader) isSwipe(gtx layout.Context, moved f32.Point) bool {
+	x, y := max(moved.X, -moved.X), max(moved.Y, -moved.Y)
+	return r.mode != webtoon && r.room.X == 0 && x > float32(gtx.Dp(40)) && x > 2*y
+}
+
+// pinch notes where a finger is, and reports whether there are two.
+func (r *reader) pinch(e pointer.Event) bool {
+	if _, ok := r.fingers[e.PointerID]; !ok || e.Source != pointer.Touch {
+		return false
+	}
+	r.fingers[e.PointerID] = e.Position
+	return len(r.fingers) == 2
+}
+
+// zoomPinch zooms by how far the two fingers moved apart.
+func (a *App) zoomPinch(gtx layout.Context) {
+	r := &a.reader
+	var at []f32.Point
+	for _, p := range r.fingers {
+		at = append(at, p)
+	}
+	d := at[0].Sub(at[1])
+	apart := float32(math.Hypot(float64(d.X), float64(d.Y)))
+	if by := apart / max(r.spread, 1); r.spread > 0 {
+		if by > 0.98 && by < 1.02 {
+			return // Collect small movements.
+		}
+		a.zoomBy(gtx, apart/r.spread, at[0].Add(at[1]).Mul(0.5).Sub(r.middle(gtx)))
+	}
+	r.spread = apart
+}
+
+// middle is the middle of the area for the pages.
+func (r *reader) middle(gtx layout.Context) f32.Point {
+	return layout.FPt(gtx.Constraints.Max).Mul(0.5)
 }
 
 // clickPage handles a click at x, from 0 at the left edge to 1 at the right.
@@ -786,8 +863,7 @@ func (a *App) wheel(gtx layout.Context, e pointer.Event) {
 	if e.Modifiers.Contain(key.ModCtrl) {
 		// A notch of a mouse wheel is much more than a touchpad movement.
 		by := math.Exp(-float64(e.Scroll.Y) / float64(gtx.Dp(400)))
-		middle := layout.FPt(gtx.Constraints.Max).Mul(0.5)
-		a.zoomBy(gtx, float32(min(max(by, 0.8), 1.25)), e.Position.Sub(middle))
+		a.zoomBy(gtx, float32(min(max(by, 0.8), 1.25)), e.Position.Sub(r.middle(gtx)))
 		return
 	}
 	if e.Scroll.X != 0 {

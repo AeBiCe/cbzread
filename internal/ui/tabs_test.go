@@ -41,7 +41,7 @@ func TestPinContinues(t *testing.T) {
 	}
 	d.press("C")
 	d.want("c", viewReader, 5)
-	d.press(key.NameEnd, "Q", "Q", "Q")
+	d.press(key.NameEnd, key.NameRightArrow, "Q", "Q", "Q")
 	k.want(t, "finished", d, 31, pagesPerIssue)
 	if !d.a.atTop() || d.a.source != 1 {
 		t.Error("not back at the pin")

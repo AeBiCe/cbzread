@@ -40,7 +40,7 @@ type Picker struct {
 	back     string // the folder that the user came out of, to select it
 	grid     grid
 	filter   widget.Editor
-	places   []place
+	places   []shortcut
 	up       button
 	open     button
 	cancel   button
@@ -55,7 +55,7 @@ type pickable struct {
 	folder bool
 }
 
-type place struct {
+type shortcut struct {
 	path string
 	button
 }
@@ -73,8 +73,8 @@ func NewPicker(start string, folders []string, invalidate func(), done func(stri
 	darkColors.use(th)
 	home, _ := os.UserHomeDir()
 	add := func(label, path string) {
-		if path != "" && !slices.ContainsFunc(p.places, func(o place) bool { return o.path == path }) {
-			p.places = append(p.places, place{path, button{label: label}})
+		if path != "" && !slices.ContainsFunc(p.places, func(o shortcut) bool { return o.path == path }) {
+			p.places = append(p.places, shortcut{path, button{label: label}})
 		}
 	}
 	add("Home", home)

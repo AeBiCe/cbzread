@@ -142,6 +142,18 @@ func (c *Cache) Get(k Key, box image.Point, fetch Fetch) (*Image, error) {
 	return nil, nil
 }
 
+// Retry forgets what went wrong, so that it is tried again at once.
+func (c *Cache) Retry() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.entries {
+		if e.err != nil {
+			c.bytes -= e.bytes
+			delete(c.entries, k)
+		}
+	}
+}
+
 // Peek returns the image for k if there is one, of any size, without loading
 // anything.
 func (c *Cache) Peek(k Key) *Image {

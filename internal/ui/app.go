@@ -74,11 +74,11 @@ type App struct {
 	prefs    prefs
 	in       keyInput
 	panel    panel
+	notice   notice
 	ctx      context.Context
 	cancel   context.CancelFunc
 	view     view
 	empty    string // shown when there are no comics
-	message  string // shown instead of the library's status
 
 	servers []*server
 	source  int // index in servers, or -1 for the local library
@@ -103,23 +103,26 @@ type App struct {
 	problemsFrom view
 	problemsTab  button
 	dismiss      button
+	hide         []*button // for each of them
 
-	started  bool // the first scan has finished
-	comics   int
-	synced   int // the version of found that library has
-	library  []comic.Series
-	series   int // index in library
-	search   widget.Editor
-	shown    []int // indexes in library of the series that match the search
-	covers   grid
-	issues   detail
-	resume   grid // the comics to continue with
-	upper    bool // the keyboard is in the row of those
-	open     button
-	choosing bool // the picker is open
-	menu     button
-	mark     button // on a comic's page
-	markAll  button // on that of a series
+	started    bool // the first scan has finished
+	comics     int
+	synced     int // the version of found that library has
+	library    []comic.Series
+	series     int // index in library
+	search     widget.Editor
+	shown      []int // indexes in library of the series that match the search
+	covers     grid
+	issues     detail
+	resume     grid // the comics to continue with
+	upper      bool // the keyboard is in the row of those
+	open       button
+	choosing   bool // the picker is open
+	menu       button
+	retry      button // on a page that could not be shown
+	refreshing button
+	mark       button // on a comic's page
+	markAll    button // on that of a series
 
 	book      *openBook
 	from      view // where the comic was opened
@@ -128,6 +131,8 @@ type App struct {
 	saved     int // page last written to progress, or -1
 	savedAt   time.Time
 	startPage int // where reading began
+	place     place
+	backTo    button
 	back      button
 	mode      button
 	fit       button
@@ -146,9 +151,10 @@ func New(roots []string, empty string, store *progress.Store, host Host) *App {
 	a := &App{
 		host: host, th: th, empty: empty, progress: store, scanning: true,
 		back: button{label: "Back"}, thumbs: button{label: "Thumbnails"}, roots: roots, search: newSearch(),
-		source: -1, local: button{label: "Local"}, dismiss: button{label: "Dismiss"},
+		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
 		previous: button{label: "Previous"}, next: button{label: "Next"}, nextIssue: button{primary: true},
-		open: button{label: "Open…"}, menu: button{icon: bars},
+		open: button{label: "Open…", action: keys.Open}, menu: button{icon: bars},
+		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, action: keys.Refresh},
 		resume: grid{tiles: true},
 	}
 	if bubbles.Available {
@@ -195,7 +201,6 @@ func (a *App) rescan() {
 	}
 	a.scanning = true
 	a.problems = slices.DeleteFunc(a.problems, func(p problem) bool { return p.lasting })
-	a.message = ""
 	go func() {
 		var found []comic.Entry
 		comic.Scan(a.ctx, a.roots, func(e comic.Entry) {
@@ -217,7 +222,7 @@ func (a *App) rescan() {
 
 func (a *App) scanProblem(err error) {
 	log.Print(err)
-	a.post(func() { a.addProblem(problem{err.Error(), true}) })
+	a.post(func() { a.addProblem(comicProblem(err)) })
 }
 
 // syncLibrary takes newly found comics from the scanner.
@@ -237,9 +242,7 @@ func (a *App) syncLibrary() (scanning bool) {
 		}
 	}
 	if len(ids) > 0 {
-		if err := a.progress.Rename(ids); err != nil {
-			log.Print("could not save progress: ", err)
-		}
+		a.progressSaved(a.progress.Rename(ids))
 	}
 	// Series can move as more are found, so keep the user's place by name.
 	open, selected := "", ""
@@ -287,7 +290,7 @@ func (a *App) Layout(gtx layout.Context) {
 		if a.comics == 1 && a.view == viewLibrary {
 			a.openSeries(0)
 			if a.openComic(a.library[0], 0) && len(a.roots) == 1 && isFile(a.roots[0]) {
-				a.startReading(a.resumePage())
+				a.readOn()
 			}
 		}
 	}
@@ -296,6 +299,7 @@ func (a *App) Layout(gtx layout.Context) {
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &a.window)
 	a.mouseBack(gtx)
+	defer a.layoutNotice(gtx) // Above all else.
 	if a.panel.kind != noPanel {
 		// The panel is drawn last, and gets all input.
 		defer a.layoutPanel(gtx)
@@ -389,7 +393,10 @@ func (a *App) globalKeys(gtx layout.Context) {
 			a.openPanel(settingsPanel)
 		case keys.Back:
 			if a.atTop() {
-				a.host.Quit()
+				// Backspace is easily pressed once too often.
+				if a.in.last.Name != key.NameDeleteBackward {
+					a.host.Quit()
+				}
 			} else {
 				a.goBack()
 			}
@@ -431,19 +438,12 @@ func (a *App) goBack() {
 func thumbKey(path string) pix.Key { return pix.Key{Book: path, Use: pix.Thumb} }
 
 func (a *App) openSeries(i int) {
-	a.series, a.message = i, ""
+	a.series = i
 	a.issues = newDetail(0)
 	if next, _, _ := nextUnread(len(a.library[i].Issues), a.stateOf(a.library[i])); next >= 0 {
 		a.issues.grid.sel(next)
 	}
 	a.view = viewSeries
-}
-
-func (a *App) startReading(page int) {
-	a.reader.jump(page)
-	a.reader.moved, a.startPage = time.Now(), a.reader.page
-	a.view = viewReader
-	a.host.Invalidate()
 }
 
 // openComic shows the page of a comic in a series. It reports whether that
@@ -454,8 +454,9 @@ func (a *App) openComic(s comic.Series, i int) bool {
 	f, err := comic.Open(e.Path)
 	if err != nil {
 		log.Print(err)
-		a.message = "Could not open " + e.Info.Name()
-		a.addProblem(problem{err.Error(), true})
+		p := comicProblem(err)
+		a.addProblem(p)
+		a.notify(p.text)
 		return false
 	}
 	page := a.readState(e).page
@@ -463,6 +464,7 @@ func (a *App) openComic(s comic.Series, i int) bool {
 		return a.progress.Set(e.ID, page)
 	}, a.host.Invalidate)
 	b.mark = func(read bool) { a.markLocal(read, e) }
+	b.known = func() int { return a.readState(e).page }
 	b.shelf = &shelf{
 		at:       i,
 		len:      func() int { return len(s.Issues) },
@@ -478,7 +480,6 @@ func (a *App) openComic(s comic.Series, i int) bool {
 
 // showBook shows a comic's page. The page last read is -1 if there is none.
 func (a *App) showBook(b *openBook, page int) {
-	a.message = ""
 	a.closeBook()
 	a.book = b
 	if a.view != viewReader { // Else this is the next comic of the same list.
@@ -499,28 +500,10 @@ func (a *App) showBook(b *openBook, page int) {
 
 // resumePage is where reading continues. A finished comic starts again.
 func (a *App) resumePage() int {
-	if a.saved < 0 || a.saved == a.book.PageCount()-1 {
+	if a.saved < 0 || a.finished() {
 		return 0
 	}
 	return a.saved
-}
-
-// saveProgress records the page being read. While reading it writes only every
-// few seconds, unless now is set.
-func (a *App) saveProgress(at time.Time, now bool) {
-	if a.book == nil || a.view != viewReader || a.reached() == a.saved {
-		return
-	}
-	if a.book.hold != nil && a.book.hold() && (!now || a.reader.page == a.startPage) {
-		return // The server may be about to say that the user is further on.
-	}
-	if !now && at.Sub(a.savedAt) < 3*time.Second {
-		return
-	}
-	a.saved, a.savedAt = a.reached(), at
-	if err := a.book.save(a.saved); err != nil {
-		log.Print("could not save progress: ", err)
-	}
 }
 
 func (a *App) closeBook() {
@@ -551,6 +534,7 @@ type openBook struct {
 	mark   func(read bool)      // as read or unread
 	folder *folder              // of a server, or nil
 	hold   func() bool          // whether to wait with saving; it may be nil
+	known  func() int           // the page last read, or -1
 	// preview shows a cover until the first page has loaded. It may be nil.
 	preview func(box image.Point) *pix.Image
 

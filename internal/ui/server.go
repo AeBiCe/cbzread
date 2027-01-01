@@ -122,12 +122,12 @@ func (a *App) SetSources(sources []Source, restore, folders bool) {
 	if t := a.prefs.config.StartTab; t != "" {
 		v.Tab = t
 		if _, ok := a.findTab(t); !ok {
-			a.addProblem(problem{fmt.Sprintf("There is no tab %q, which is the start_tab in config.json", t), false})
+			a.addProblem(problem{text: fmt.Sprintf("There is no tab %q, which is the start_tab in config.json", t)})
 		}
 	}
 	for _, t := range a.prefs.config.HiddenTabs {
 		if _, ok := a.findTab(t); !ok {
-			a.addProblem(problem{fmt.Sprintf("There is no tab %q, which is one of the hidden_tabs in config.json", t), false})
+			a.addProblem(problem{text: fmt.Sprintf("There is no tab %q, which is one of the hidden_tabs in config.json", t)})
 		}
 	}
 	if !restore || len(a.servers) == 0 {
@@ -245,7 +245,7 @@ func (a *App) togglePin(s *server, f *folder) {
 		if i, ok := a.findTab(p.Server + ": " + p.Page); ok && a.isHidden(i) {
 			a.hideTab(i, false)
 		}
-		a.message = "Pinned " + f.title
+		a.notify("Pinned " + f.title)
 		return
 	}
 	a.changeView(func(v *progress.View) { v.Pins = slices.DeleteFunc(slices.Clone(v.Pins), is) })
@@ -257,10 +257,11 @@ func (a *App) togglePin(s *server, f *folder) {
 		a.show(at)
 	}
 	a.source = at
-	a.message = "Unpinned " + f.title
+	text := "Unpinned " + f.title
 	if slices.ContainsFunc(a.prefs.config.Pins, is) {
-		a.message += " until you quit; it is in config.json"
+		text += " until you quit; it is in config.json"
 	}
+	a.notify(text)
 }
 
 func (a *App) isPinned(s *server, f *folder) bool {
@@ -271,7 +272,7 @@ func (a *App) isPinned(s *server, f *folder) bool {
 
 // show switches to a server, or to the local library for -1.
 func (a *App) show(source int) {
-	a.source, a.message, a.upper = source, "", false
+	a.source, a.upper = source, false
 	a.view = viewLibrary
 	if source >= 0 {
 		a.view = viewServer
@@ -352,8 +353,10 @@ func (a *App) connect(s *server) {
 			client.SaveFailed = func(err error) {
 				log.Printf("%s: could not save progress: %v", s.Name, err)
 				a.post(func() {
-					a.message = "Could not save progress"
-					a.addProblem(problem{s.Name + ": could not save progress: " + err.Error(), false})
+					p := problem{text: s.Name + " could not save your reading progress", detail: err.Error()}
+					if a.addProblem(p) {
+						a.offer(p.text, "Details", a.showProblems)
+					}
 				})
 			}
 			client.Saved = a.host.Invalidate
@@ -367,7 +370,6 @@ func (a *App) push(s *server, f *folder) {
 	f.ctx, f.cancel = context.WithCancel(a.ctx)
 	f.server, f.detail = s, newDetail(0)
 	s.folders = append(s.folders, f)
-	a.message = ""
 	a.search.SetText("")
 	first := f.load
 	if ahead := f.ahead; ahead != nil {
@@ -382,7 +384,6 @@ func (a *App) pop(s *server) {
 	s.folders[last].cancel()
 	s.folders = s.folders[:last]
 	a.refresh(s)
-	a.message = ""
 	a.search.SetText("")
 }
 
@@ -395,7 +396,6 @@ func (a *App) reload(s *server, f *folder) {
 	f.ctx, f.cancel = context.WithCancel(a.ctx)
 	f.entries, f.next, f.err, f.loading, f.loaded, f.refreshing = nil, "", nil, false, false, false
 	s.outdated, s.lists = true, nil
-	a.message = ""
 	a.fetch(f, f.load)
 }
 
@@ -492,7 +492,7 @@ func (a *App) openEntry(s *server, f *folder, i int) {
 	case e.Stream != "":
 		a.openRemote(s, f, i)
 	default:
-		a.message = "The server cannot stream this one"
+		a.notify("The server cannot stream this one")
 	}
 }
 
@@ -508,7 +508,8 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 		}
 		return a.progress.Set(e.ID(), page)
 	}, a.host.Invalidate)
-	b.mark = func(read bool) { a.markRemote(s, f, i, read) }
+	b.mark = func(read bool) { a.markRemote(s, f, read, i) }
+	b.known = func() int { return f.entries[i].Page }
 	b.folder, b.hold = f, func() bool { return f.refreshing }
 	if f.comics { // Else it is a mix, without a next one.
 		b.shelf = &shelf{
@@ -534,33 +535,52 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 	}
 }
 
-// markRemote marks comic i of a folder as read or unread, on the server if that
-// keeps the progress.
-func (a *App) markRemote(s *server, f *folder, i int, read bool) {
-	e := &f.entries[i]
-	if e.Stream == "" {
+// markRemote marks comics of a folder as read or unread, on the server if that
+// keeps the progress. It offers to undo that.
+func (a *App) markRemote(s *server, f *folder, read bool, which ...int) {
+	before := map[string]opds.Entry{}
+	what := ""
+	for _, i := range which {
+		e := f.entries[i]
+		if e.Stream == "" || (e.Finished == read && (read || e.Page < 0)) {
+			continue
+		}
+		before[e.ID()], what = e, e.Info.Title
+		page := -1
+		if read {
+			page = e.Pages - 1
+		}
+		a.setRemote(s, &f.entries[i], page)
+	}
+	if len(before) == 0 {
 		return
 	}
-	s.saves++
-	e.Page, e.Finished = -1, read
-	if read {
-		e.Page = e.Pages - 1
-	}
+	a.offer(markedText(len(before), what, read), "Undo", func() {
+		for i := range f.entries {
+			if old, ok := before[f.entries[i].ID()]; ok {
+				a.setRemote(s, &f.entries[i], old.Page)
+			}
+		}
+		a.updatePlace()
+	})
+	a.updatePlace()
 	a.host.Invalidate()
+}
+
+// setRemote sets the page last read of a comic, or -1 for none.
+func (a *App) setRemote(s *server, e *opds.Entry, page int) {
+	s.saves++
+	e.Page, e.Finished = page, page == e.Pages-1
 	if e.Tracks() {
 		b := s.client.Open(*e)
 		defer b.Close()
-		b.Save(max(e.Page, 0)) // For Kavita, the first page means unread.
+		b.Save(max(page, 0)) // For Kavita, the first page means unread.
 		return
 	}
-	err := error(nil)
-	if read {
-		err = a.progress.Set(e.ID(), e.Page)
+	if page >= 0 {
+		a.progressSaved(a.progress.Set(e.ID(), page))
 	} else {
-		err = a.progress.Clear(e.ID())
-	}
-	if err != nil {
-		log.Print("could not save progress: ", err)
+		a.progressSaved(a.progress.Clear(e.ID()))
 	}
 }
 
@@ -633,11 +653,11 @@ func (a *App) layoutServer(gtx layout.Context) {
 			size := layout.Dimensions{Size: gtx.Constraints.Max}
 			switch {
 			case s.err != nil:
-				return a.centered(gtx, fmt.Sprintf("Cannot open %s: %v\n\nPress r to try again.", s.Name, s.err))
+				return a.failure(gtx, "Cannot open "+s.Name, s.err.Error(), &a.retry)
 			case f == nil:
 				return a.centered(gtx, "Connecting…")
 			case !f.loaded && f.err != nil:
-				return a.centered(gtx, fmt.Sprintf("Cannot load this: %v\n\nPress r to try again.", f.err))
+				return a.failure(gtx, "Cannot load this from "+s.Name, f.err.Error(), &a.retry)
 			case !f.loaded:
 				return a.centered(gtx, "Loading…")
 			case len(f.entries) == 0:
@@ -677,6 +697,11 @@ func (a *App) layoutServer(gtx layout.Context) {
 			return size
 		}),
 	)
+	if a.retry.clicked || a.refreshing.clicked {
+		a.retry.clicked, a.refreshing.clicked = false, false
+		a.reload(s, f)
+		return
+	}
 	if f != nil && f.page != "" && a.pin.clicked {
 		a.pin.clicked = false
 		a.togglePin(s, f)
@@ -690,8 +715,6 @@ func (a *App) layoutServer(gtx layout.Context) {
 
 func (a *App) folderStatus(f *folder) string {
 	switch {
-	case a.message != "":
-		return a.message
 	case f != nil && f.marking != nil:
 		return "Loading the whole list…"
 	case f != nil && f.server.client.Waiting() > 1:
@@ -701,7 +724,7 @@ func (a *App) folderStatus(f *folder) string {
 	case f.loading:
 		return "Loading more…"
 	case f.err != nil:
-		return "Cannot load the rest; press r"
+		return "Cannot load the rest"
 	case f.next != "":
 		return fmt.Sprintf("%d so far", len(f.entries))
 	case len(f.entries) == 1:
@@ -808,18 +831,22 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 		t.buttons = []*button{&a.markAll}
 	}
 	a.markAll.clicked = false
-	marking := false
+	marking, reading := false, false
 	for f.loaded {
-		action, ok := a.in.next(gtx, keys.Mark, keys.MarkAll)
+		action, ok := a.in.next(gtx, keys.Mark, keys.MarkAll, keys.Continue)
 		if !ok {
 			break
+		}
+		if action == keys.Continue {
+			reading = true
+			continue
 		}
 		if action == keys.MarkAll {
 			marking = next >= 0
 			continue
 		}
 		if i := f.detail.grid.selected; i < len(f.entries) {
-			a.markRemote(s, f, i, !f.entries[i].Finished)
+			a.markRemote(s, f, !f.entries[i].Finished, i)
 		}
 	}
 	open := a.layoutDetail(gtx, &f.detail, t, func(box image.Point) (*pix.Image, error) {
@@ -851,10 +878,10 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 	switch {
 	case open >= 0:
 		a.openEntry(s, f, open)
-	case f.detail.read.clicked && next >= 0:
+	case (f.detail.read.clicked || reading) && next >= 0:
 		f.detail.grid.sel(next)
 		a.openRemote(s, f, next)
-		a.startReading(a.resumePage())
+		a.readOn()
 	case a.back.clicked:
 		a.goBack()
 	}

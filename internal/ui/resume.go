@@ -63,7 +63,7 @@ func (a *App) localTiles() []resumeTile {
 			},
 			open: func() {
 				if a.openComic(s, u.issue) {
-					a.startReading(a.resumePage())
+					a.readOn()
 				}
 			},
 		}

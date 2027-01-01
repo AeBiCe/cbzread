@@ -55,7 +55,7 @@ func TestTwoPages(t *testing.T) {
 	if d.want("wide pages scroll", viewReader, 1); d.a.reader.room.Y == 0 {
 		t.Error("nothing to scroll")
 	}
-	d.press("W", "W", key.NameEnd)
+	d.press("W", "W", key.NameEnd, key.NameRightArrow)
 	d.want("end", viewReader, 7)
 	d.press("Q")
 	if d.a.saved != 8 || !d.a.readState(d.a.library[0].Issues[0]).finished {
@@ -115,7 +115,7 @@ func TestMarkAsRead(t *testing.T) {
 	d.shot("mark-series")
 	d.press(key.NameReturn)
 	d.shot("mark-comic")
-	d.click(140, 26)
+	d.tap(&d.a.mark)
 	if d.want("the button", viewComic, 0); !d.a.readState(issues[1]).finished || d.a.pages.read.label != "Read again" {
 		t.Errorf("%+v, %q", d.a.readState(issues[1]), d.a.pages.read.label)
 	}
@@ -137,7 +137,7 @@ func TestMarkAsRead(t *testing.T) {
 	if all() != 12 {
 		t.Errorf("%d are read", all())
 	}
-	d.click(140, 26)
+	d.tap(&d.a.markAll)
 	if all() != 0 {
 		t.Errorf("%d are still read", all())
 	}
@@ -160,7 +160,7 @@ func TestContinueReading(t *testing.T) {
 	}
 	d.press("C")
 	d.want("c", viewReader, 2)
-	d.press(key.NameEnd, "Q", "Q")
+	d.press(key.NameEnd, key.NameRightArrow, "Q", "Q")
 	d.want("back to the library", viewLibrary, 0)
 	if all := d.a.toResume(); len(all) != 1 || all[0].issue != 1 {
 		t.Fatalf("after finishing the first: %+v", all)

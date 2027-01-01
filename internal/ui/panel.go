@@ -58,6 +58,8 @@ type panel struct {
 	reveal   bool
 	clicks   map[[2]int]*gesture.Click
 	asking   keys.Action // the action that the next key press is for
+	pair     bool        // and the one after that
+	first    keys.Chord
 	message  string
 }
 
@@ -77,7 +79,8 @@ func (a *App) openPanel(kind panelKind) {
 // showSettings switches to a tab, and to a group of keys on that.
 func (a *App) showSettings(tab, group int) {
 	p := &a.panel
-	p.tab, p.group, p.row, p.col, p.asking, p.message = tab, group, 0, 0, "", ""
+	p.tab, p.group, p.row, p.col = tab, group, 0, 0
+	a.ask("", false)
 	p.list.Position = layout.Position{BeforeEnd: true}
 	clear(p.clicks)
 	clear(p.hovers)
@@ -146,8 +149,8 @@ func (a *App) layoutPanel(gtx layout.Context) {
 	case p.close.clicked:
 		a.closePanel()
 	case p.kind == settingsPanel && p.tab == keysTab && p.reset.clicked:
+		a.offerKeys("All keys are as usual again")
 		a.resetKeys()
-		p.message = "All keys are as usual again"
 	case (p.kind == helpPanel || p.tab == keysTab) && p.other.clicked:
 		a.openPanel(helpPanel + settingsPanel - p.kind)
 	}
@@ -214,6 +217,20 @@ func (a *App) panelKeys(gtx layout.Context) {
 	}
 }
 
+// ask waits for a key for an action, or for two to press after each other.
+// Without an action, it no longer does.
+func (a *App) ask(action keys.Action, pair bool) {
+	p := &a.panel
+	p.asking, p.pair, p.first, p.message = action, pair, keys.Chord{}, ""
+	if action != "" {
+		p.message = "Press a key, or Escape to cancel"
+	}
+	if pair {
+		p.message = "Press two keys after each other, or Escape to cancel"
+	}
+	a.host.Invalidate()
+}
+
 // askKey waits for the key that the user wants to add to an action.
 func (a *App) askKey(gtx layout.Context) {
 	p := &a.panel
@@ -227,19 +244,26 @@ func (a *App) askKey(gtx layout.Context) {
 			return
 		}
 		if name == key.NameEscape {
-			p.asking, p.message = "", ""
-			a.host.Invalidate()
+			a.ask("", false)
 			return
 		}
 		c, ok := keys.Pressed(name, mods)
 		if !ok {
 			continue // Such as Shift itself.
 		}
+		if p.pair && p.first == (keys.Chord{}) {
+			p.first, p.message = c, "Now press the second one"
+			a.host.Invalidate()
+			continue
+		}
 		k := keys.Key{First: c}
+		if p.pair {
+			k = keys.Key{First: p.first, Then: c}
+		}
 		b, from := a.in.keys.Give(p.asking, k)
-		p.asking, p.message = "", ""
+		a.ask("", false)
 		if len(from) > 0 {
-			p.message = fmt.Sprintf("%s was for: %s", k, strings.Join(from, "; "))
+			a.offerKeys(fmt.Sprintf("%s was for: %s", shown(k), strings.Join(from, "; ")))
 		}
 		a.setKeys(b)
 		return
@@ -324,7 +348,8 @@ type chip struct {
 	label  string
 	active bool
 	do     func()
-	extra  bool // only shown while the user is on its row
+	extra  bool   // only shown while the user is on its row
+	remove func() // if set, there is a × to do this, and do is not used
 }
 
 type settingsRow struct {
@@ -429,27 +454,26 @@ func (a *App) keyRows() []settingsRow {
 			p.col = i
 		}})
 	}
-	rows := []settingsRow{{"Keys for", "Select to remove, point at a row to add", groups}}
+	rows := []settingsRow{{"Keys for", "Point at a row to add one", groups}}
 	for _, i := range keys.Groups[p.group].Actions {
 		_, set := a.prefs.config.Keys[string(i.Action)]
 		row := settingsRow{title: i.Text, note: setNote(set, "")}
 		for _, k := range a.in.keys.Keys(i.Action) {
-			row.chips = append(row.chips, chip{label: shown(k), do: func() {
+			row.chips = append(row.chips, chip{label: shown(k), remove: func() {
+				a.offerKeys(fmt.Sprintf("%s no longer does this: %s", shown(k), i.Text))
 				a.setKeys(a.in.keys.Take(i.Action, k))
-				p.message = ""
 			}})
 		}
 		if p.asking == i.Action {
-			row.chips = append(row.chips, chip{label: "Press a key…", active: true, do: func() { p.asking = "" }})
+			row.chips = append(row.chips, chip{label: "Press a key…", active: true, do: func() { a.ask("", false) }})
 		} else {
-			row.chips = append(row.chips, chip{label: "Add", extra: true, do: func() {
-				p.asking, p.message = i.Action, "Press a key, or Escape to cancel"
-			}})
+			row.chips = append(row.chips, chip{label: "Add", extra: true, do: func() { a.ask(i.Action, false) }},
+				chip{label: "Add two", extra: true, do: func() { a.ask(i.Action, true) }})
 		}
 		if a.in.keys.Changed(i.Action) {
 			row.chips = append(row.chips, chip{label: "Reset", extra: true, do: func() {
+				a.offerKeys("The usual keys again: " + i.Text)
 				a.setKeys(a.in.keys.Reset(i.Action))
-				p.message = ""
 			}})
 		}
 		rows = append(rows, row)
@@ -479,7 +503,11 @@ func (a *App) moveInSettings(action keys.Action) {
 		p.col++
 	case keys.Select:
 		chips := rows[p.row].chips
-		chips[min(p.col, len(chips)-1)].do()
+		if c := chips[min(p.col, len(chips)-1)]; c.remove != nil {
+			c.remove()
+		} else {
+			c.do()
+		}
 		a.host.Invalidate()
 	}
 	p.col = min(p.col, len(rows[p.row].chips)-1)
@@ -595,7 +623,21 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, d
 			p.clicks[id] = click
 		}
 		if clicks(gtx, click) {
-			p.row, p.col, *do = row, i, c.do
+			p.row, p.col = row, i
+			if c.do != nil {
+				*do = c.do
+			}
+		}
+		var cross *gesture.Click
+		if c.remove != nil {
+			id[1] = -1 - i
+			if cross = p.clicks[id]; cross == nil {
+				cross = new(gesture.Click)
+				p.clicks[id] = cross
+			}
+			if clicks(gtx, cross) {
+				p.row, p.col, *do = row, i, c.remove
+			}
 		}
 		macro := op.Record(gtx.Ops)
 		l := material.Label(a.th, 14, c.label)
@@ -607,6 +649,10 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, d
 		cgtx.Constraints.Min = image.Point{}
 		dims := layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}.Layout(cgtx, l.Layout)
 		call := macro.Stop()
+		label := dims.Size.X
+		if cross != nil {
+			dims.Size.X += gtx.Dp(16)
+		}
 		if x > 0 && x+dims.Size.X > gtx.Constraints.Max.X {
 			x, y = 0, y+line+space
 		}
@@ -626,6 +672,17 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, d
 		pointer.CursorPointer.Add(gtx.Ops)
 		click.Add(gtx.Ops)
 		call.Add(gtx.Ops)
+		if cross != nil {
+			r := image.Rect(label-gtx.Dp(8), 0, dims.Size.X, dims.Size.Y)
+			part := clip.Rect(r).Push(gtx.Ops)
+			cross.Add(gtx.Ops)
+			part.Pop()
+			color := colDim
+			if cross.Hovered() {
+				color = colAccent
+			}
+			drawCross(gtx, center(image.Pt(gtx.Dp(8), gtx.Dp(8)), r), color)
+		}
 		area.Pop()
 		at.Pop()
 		x, line = x+dims.Size.X+space, dims.Size.Y

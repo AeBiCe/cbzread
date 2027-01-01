@@ -91,8 +91,11 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 		if _, ok := a.in.next(gtx, keys.Refresh); !ok {
 			break
 		}
+		a.refreshing.clicked = true
+	}
+	if a.refreshing.clicked {
+		a.refreshing.clicked, scanning = false, true
 		a.rescan()
-		scanning = true
 	}
 
 	status := fmt.Sprintf("%d series · %s", len(a.library), count(a.comics, "comic"))
@@ -245,6 +248,7 @@ func (a *App) libraryStatus(gtx layout.Context, status string, typing, pin bool)
 		a.problemsTab.label = count(len(a.problems), "problem")
 		add(&a.problemsTab)
 	}
+	add(&a.refreshing)
 	if pick {
 		add(&a.open)
 	}
@@ -275,7 +279,9 @@ func (a *App) pickFile() {
 			a.choosing = false
 			if err != nil {
 				log.Print(err)
-				a.addProblem(problem{err.Error(), false})
+				p := problem{text: "The file picker did not work", detail: err.Error()}
+				a.addProblem(p)
+				a.notify(p.text)
 			}
 		}
 	})
@@ -303,7 +309,9 @@ func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hin
 // comicThumb fills a grid cell with a comic's cover.
 func (a *App) comicThumb(gtx layout.Context, e comic.Entry, caption, sub string) {
 	if e.Err != nil {
-		a.thumbnail(gtx, nil, e.Err, caption, sub)
+		a.thumbnail(gtx, nil, nil, caption, sub)
+		area := image.Rectangle{Max: thumbBox(gtx)}.Add(image.Pt(gtx.Dp(gap), gtx.Dp(8)))
+		a.textIn(gtx, area.Inset(gtx.Dp(8)), comicProblem(e.Err).text, 13, colDim, 6)
 		return
 	}
 	img, err := a.cache.Get(thumbKey(e.Path), thumbBox(gtx), coverFetch(e.Path))

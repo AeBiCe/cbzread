@@ -28,6 +28,18 @@ const (
 
 var errTooLarge = errors.New("entry exceeds the size limit")
 
+// ErrNoPages means that a file has nothing to show.
+var ErrNoPages = errors.New("no supported images in archive")
+
+// Error says which file could not be opened, and why.
+type Error struct {
+	Path string
+	Err  error
+}
+
+func (e *Error) Error() string { return e.Path + ": " + e.Err.Error() }
+func (e *Error) Unwrap() error { return e.Err }
+
 // Book is a readable comic. Page numbers start at zero. Implementations must
 // be safe for concurrent use, since pages load in parallel.
 type Book interface {
@@ -56,7 +68,7 @@ func Open(name string) (*File, error) {
 	if st, err := os.Stat(name); err != nil {
 		return nil, err
 	} else if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", name)
+		return nil, &Error{name, errors.New("not a regular file")}
 	}
 	f, err := os.Open(name)
 	if err != nil {
@@ -65,7 +77,7 @@ func Open(name string) (*File, error) {
 	b, err := newFile(name, f)
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("%s: %w", name, err)
+		return nil, &Error{name, err}
 	}
 	return b, nil
 }
@@ -126,7 +138,7 @@ func (b *File) index(r io.ReaderAt, size int64) error {
 		}
 	}
 	if len(b.pages) == 0 {
-		return errors.New("no supported images in archive")
+		return ErrNoPages
 	}
 	if len(b.pages) > MaxPages {
 		return errors.New("too many pages in archive")

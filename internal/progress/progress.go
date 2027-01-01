@@ -129,6 +129,32 @@ func (s *Store) Finish(last map[string]int) error {
 	})
 }
 
+// Snapshot returns what is known about comics, to pass to Restore. Those that
+// were never opened have nil.
+func (s *Store) Snapshot(comics ...string) map[string]*Record {
+	all := map[string]*Record{}
+	for _, c := range comics {
+		all[c] = nil
+		if r, ok := s.records[c]; ok {
+			all[c] = &r
+		}
+	}
+	return all
+}
+
+// Restore puts comics back to how they were.
+func (s *Store) Restore(before map[string]*Record) error {
+	return s.change(func(records map[string]Record) {
+		for c, r := range before {
+			if r == nil {
+				delete(records, c)
+			} else {
+				records[c] = *r
+			}
+		}
+	})
+}
+
 // Rename moves records to other IDs, from the keys of ids to its values. A
 // record that is there already is not replaced.
 func (s *Store) Rename(ids map[string]string) error {

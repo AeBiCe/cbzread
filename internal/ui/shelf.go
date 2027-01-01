@@ -42,10 +42,19 @@ func (a *App) readBeside(step int) {
 		}
 		s, pane := a.book.shelf, a.reader.showPane
 		i := s.beside(step)
-		if i < 0 || !s.open(i) {
+		if i < 0 {
+			return
+		}
+		if step > 0 && a.atEnd() {
+			a.place.looking = false // Who goes on from the end has read it.
+		}
+		if !s.open(i) {
 			return
 		}
 		a.startReading(a.resumePage())
+		if step < 0 {
+			a.place.looking, a.place.at = true, a.reader.page
+		}
 		if pane {
 			a.reader.togglePane()
 		}

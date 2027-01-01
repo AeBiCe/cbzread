@@ -221,7 +221,7 @@ func TestServer(t *testing.T) {
 	// The button continues, and the last page finishes the issue.
 	d.clickButton(&f.detail.read)
 	d.want("continue", viewReader, 3)
-	d.press(key.NameEnd, "Q", "Q")
+	d.press(key.NameEnd, key.NameRightArrow, "Q", "Q")
 	k.want(t, "finished", d, 20, pagesPerIssue)
 	d.shot("server-series-read")
 	d.clickButton(&f.detail.read)
@@ -511,7 +511,7 @@ func TestServerMarkAll(t *testing.T) {
 	if d.a.markAll.label != "Mark all as unread" {
 		t.Errorf("the button says %q", d.a.markAll.label)
 	}
-	d.click(140, 26)
+	d.tap(&d.a.markAll)
 	for i := range 3 {
 		k.want(t, "all unread", d, 10+i, 0)
 	}
@@ -534,7 +534,7 @@ func TestServerContinue(t *testing.T) {
 	if d.a.book.Info().Title != "Issue #2" {
 		t.Errorf("opened %s", d.a.book.Info().Title)
 	}
-	d.press(key.NameEnd, "Q", "Q")
+	d.press(key.NameEnd, key.NameRightArrow, "Q", "Q")
 	if d.want("its series", viewServer, 0); d.top().title != "Series 3" {
 		t.Errorf("in %s", d.top().title)
 	}
@@ -549,7 +549,7 @@ func TestServerContinue(t *testing.T) {
 	if d.want("the third issue", viewReader, 0); d.a.book.Info().Title != "Issue #3" {
 		t.Errorf("opened %s", d.a.book.Info().Title)
 	}
-	d.press(key.NameEnd, "Q", "Q", "Q")
+	d.press(key.NameEnd, key.NameRightArrow, "Q", "Q", "Q")
 	if n := len(d.a.servers[0].resume.entries); n != 0 {
 		t.Errorf("%d to continue after the last issue", n)
 	}
