@@ -1,7 +1,9 @@
 # Servers
 
 Any server works that has an OPDS catalog with page streaming (OPDS-PSE), such
-as Kavita, Komga or Codex:
+as Kavita, Komga or Codex. To add one, choose "Add a server" in an empty library, or
+"Library" in the settings. cbzread tries the address, tells what it found there, and
+saves it. Or write it in the [config file](settings.md):
 
     {
       "folders": ["~/Comics"],
@@ -12,9 +14,10 @@ In Kavita the address is in your account settings. If a server wants a user name
 and password instead of a key, as Komga does, put them in the address:
 `https://user:password@comics.example/opds/v1.2/catalog`.
 
-The address is a secret. cbzread refuses to start if others can read the config
-file, so run `chmod 600` on it. If that is not possible, for example because
-Home Manager writes the file, let a password manager supply the address:
+The address is a secret. cbzread does not use one from a config file that others can
+read, so run `chmod 600` on that. If that is not possible, for example because
+Home Manager writes the file, let a password manager supply the address. The form to
+add a server can do this too:
 
     {"name": "Kavita", "url_command": ["pass", "show", "kavita-opds"]}
 

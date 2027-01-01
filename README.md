@@ -27,8 +27,9 @@ Or build it with `nix build`, or `go build -tags nox11,novulkan` in `nix develop
     cbzread ~/Comics           # browse a folder
     cbzread "Some Comic.cbz"   # start reading
 
-Press `H` for the keys and `,` for the settings. To have your comics there every
-time, add them to `~/.config/cbzread/config.json`:
+Or just start `cbzread`, and it asks for your folder or server. Press `F10` for what you
+can do, `H` for the keys and `,` for the settings. If you prefer a file, all of it can
+also be in `~/.config/cbzread/config.json`:
 
     {
       "folders": ["~/Comics"],

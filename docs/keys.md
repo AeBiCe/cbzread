@@ -1,15 +1,18 @@
 # Keys
 
-`H` shows these too. All of them can be changed in the settings, or with `"keys"`
+`H` shows these too, and so does a button when the pointer rests on it. `F10`, or the
+☰ button, has a menu of everything that the page can do. All of them can be changed in the settings, or with `"keys"`
 in the [config file](settings.md), where the first column is the name. `Esc` always goes back.
 
 | Action | Keys | What it does |
 | --- | --- | --- |
 | `help` | `H` `?` | Show the keys |
+| `menu` | `F10` | Show what can be done here |
 | `settings` | `,` | Settings |
 | `back` | `q` `Backspace` | Go back; in the library, quit |
 | `quit` | `Ctrl+q` | Quit |
 | `fullscreen` | `f` `F11` | Full screen |
+| `undo` | `Ctrl+z` | Undo, while a message offers it |
 | `left` | `Left` `h` | Left, or previous page |
 | `right` | `Right` `l` | Right, or next page |
 | `up` | `Up` `k` | Up |
@@ -37,7 +40,7 @@ in the [config file](settings.md), where the first column is the name. `Esc` alw
 | `mark_all_read` | `U` | Mark the whole series |
 | `blur` | `b` | Blur unread pages, or not |
 | `problems` | `e` | Show what went wrong |
-| `dismiss_problems` | `d` | Dismiss what went wrong |
+| `dismiss_problems` | `d` | Hide what went wrong |
 | `one_page` | `1` | One page |
 | `two_pages` | `2` | Two pages |
 | `webtoon` | `3` | Webtoon |
@@ -62,11 +65,16 @@ With two pages, the cover and wide pages stand alone. If the pairs do not match
 up, `s` shifts them. The mouse pointer disappears when it rests on a page.
 
 Clicking the left or right third of a page turns it, and clicking the middle
-shows the bars, where the slider jumps to any page. The mouse wheel turns pages,
+shows the bars, where the slider jumps to any page. On a touchscreen, swipe to turn
+a page and use two fingers to zoom. The mouse wheel turns pages,
 or scrolls in webtoon mode. `Ctrl` with the wheel zooms at the pointer; drag to
 move a zoomed page. In the library it changes the size of the covers.
 
-The back button of a mouse goes back like `q`, but never quits.
+The back button of a mouse and `Backspace` go back like `q`, but never quit.
+
+Only reading moves your place in a comic. If you jump to a page with the slider or a
+thumbnail, that is a look: your place stays until you turn a page there, and a button
+goes back to it.
 
 The thumbnails on a comic's own page are blurred past the page you have reached,
 so that they do not give the story away. Those beside the page while reading are always sharp.

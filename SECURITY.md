@@ -27,16 +27,34 @@ comes from a `url_command` or there is a proxy, the port is not known in advance
 and any is allowed.
 
 A second, small process outside the sandbox starts the first one, and gives it the
-addresses of your servers and the theme. It never touches a comic.
+addresses of your servers and the theme. It never touches a comic. When you open a
+single comic, it also looks up the names of those next to it, and lets the reader read
+those.
 
-The file picker has a sandbox of its own. It can see the names of all files, but
-not read them, and it has no network.
+The second process is also the only one that can add folders and servers, which it
+keeps in `~/.config/cbzread/added.json`, readable only by you. The reader can ask
+for a window to add one, but has no say in what is added, because a hostile comic or
+server may have taken it over. All it can do by itself is remove something that you
+added in the program, put that back, or add the folder that you started cbzread
+with. The windows are processes with sandboxes of their own:
+
+- The file picker can see the names of all files, but not read your comics or the
+  addresses of your servers, and has no network.
+- The form for a server, in which you type its address, cannot read your comics or
+  the addresses of other servers, and has no network.
+- The address is tried by a third process, which shows no window, cannot read your
+  comics or settings, and has the same network rules as the reader, for that one
+  server.
+
+Folders that have cbzread's own settings in them cannot be added in the program, so
+that the reader never gets to see the addresses there. A folder in `config.json`, or
+one that you open without adding it, is not checked for this.
 
 Linux needs Landlock version 9 for all of this. With an older one, cbzread says
 what is missing and runs with the rest. Should the sandbox get in the way of your
 graphics driver, `cbzread -no-sandbox` shows whether that is the reason.
 
-Without a server in the config file there are no network connections. With one,
+Without a server there are no network connections. With one,
 there are only connections to that server: links and redirects to anywhere else
 are refused, certificates are always checked, and neither the log nor any
 message shows the server's address with its key. Comics from a server are kept in
