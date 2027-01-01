@@ -192,7 +192,7 @@ func (r Rules) apply() error {
 	if _, _, errno := syscall.Syscall(sysRestrictSelf, fd, 0, 0); errno != 0 {
 		return fmt.Errorf("could not enter the sandbox: %w", errno)
 	}
-	return limitSockets()
+	return limitCalls()
 }
 
 func allowPath(ruleset uintptr, path string, access uint64) error {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestMain also is the program that runs in the sandbox. It tries everything it
@@ -50,6 +51,30 @@ func TestMain(m *testing.M) {
 			fmt.Sscan(target, &family, &kind, &protocol)
 			if fd, err = syscall.Socket(family, kind, protocol); err == nil {
 				syscall.Close(fd)
+			}
+		case "call": // number and arguments; it works unless the filter stops it
+			var n, a, b uintptr
+			fmt.Sscan(target, &n, &a, &b)
+			if _, _, errno := syscall.Syscall(n, a, b, 0); errno == syscall.ENOSYS || errno == syscall.EPERM {
+				err = errno
+			}
+		case "chmod":
+			err = os.Chmod(target, 0o644)
+		case "chown":
+			err = os.Lchown(target, os.Getuid(), os.Getgid())
+		case "touch":
+			err = os.Chtimes(target, time.Unix(1, 0), time.Unix(1, 0))
+		case "xattr":
+			err = syscall.Setxattr(target, "user.test", []byte("x"), 0)
+		case "unxattr":
+			if err = syscall.Removexattr(target, "user.test"); err == syscall.ENODATA {
+				err = nil
+			}
+		case "fastopen":
+			a, _ := net.ResolveTCPAddr("tcp", target)
+			var fd int
+			if fd, err = syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0); err == nil {
+				err = syscall.Sendto(fd, []byte("x"), fastOpen, &syscall.SockaddrInet4{Port: a.Port, Addr: [4]byte(a.IP.To4())})
 			}
 		case "kill":
 			err = syscall.Kill(os.Getppid(), 0)
@@ -115,7 +140,13 @@ func TestSandbox(t *testing.T) {
 	}
 	tries := []string{"list=" + dir, "read=" + path("secret/file"), "read=" + path("comics/link"), "write=" + path("comics/file"),
 		"write=" + path("comics/new"), "rename=" + path("comics/file"), "exec=/bin/sh",
-		"socket=2 1 262", "socket=10 1 262", "socket=2 5 0", "socket=2 1 132", "socket=17 3 0", "socket=40 1 0"}
+		"socket=2 1 262", "socket=10 1 262", "socket=2 5 0", "socket=2 1 132", "socket=17 3 0", "socket=40 1 0",
+		"call=425 1 0", "call=426 0 0", "call=427 0 0", // io_uring
+		"call=452 0 0", "call=463 0 0", "call=466 0 0", "call=469 0 0",
+		"fastopen=" + yes.Addr().String()}
+	for _, what := range []string{"chmod=", "chown=", "touch=", "xattr=", "unxattr="} {
+		tries = append(tries, what+path("secret/file"), what+path("comics/file"), what+path("state/file"))
+	}
 	if Version() >= versionTCP {
 		tries = append(tries, "tcp="+no.Addr().String(), "listen=127.0.0.1:0")
 	}
@@ -142,6 +173,9 @@ func TestSandbox(t *testing.T) {
 		if out := run(rules, "tcp="+yes.Addr().String(), "udp=127.0.0.1:53"); strings.Contains(out, "true") {
 			t.Errorf("there is a network:\n%s", out)
 		}
+	}
+	if info, err := os.Stat(path("secret/file")); err != nil || info.Mode().Perm() != 0o600 || info.ModTime().Year() < 2000 {
+		t.Errorf("a file was changed: %v, %v", info, err)
 	}
 	// None of this may have an effect on the test itself.
 	if _, err := os.ReadFile(path("secret/file")); err != nil {
