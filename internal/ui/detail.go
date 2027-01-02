@@ -46,6 +46,7 @@ type detailText struct {
 	what    string    // is in the grid
 	status  string    // next to that
 	buttons []*button // after the main one
+	right   []*button // in the header
 }
 
 // layoutDetail draws a detail page. It returns the grid cell that was opened,
@@ -58,7 +59,7 @@ func (a *App) layoutDetail(gtx layout.Context, d *detail, text detailText,
 	}
 	open := -1
 	a.back.named, a.back.label = true, a.backName()
-	a.withHeader(gtx, "", "", []*button{&a.back}, nil, func(gtx layout.Context) {
+	a.withHeader(gtx, "", "", []*button{&a.back}, text.right, func(gtx layout.Context) {
 		view, margin := gtx.Constraints.Max, pageMargin(gtx)
 		// The header is above, so the window's middle is less than half way.
 		top := max(view.Y-half, 0)
@@ -498,7 +499,7 @@ func (a *App) explainBlur() {
 
 func (a *App) layoutComic(gtx layout.Context) {
 	for {
-		action, ok := a.in.next(gtx, keys.Blur, keys.Mark, keys.Continue)
+		action, ok := a.in.next(gtx, keys.Blur, keys.Mark, keys.Continue, keys.Download)
 		if !ok {
 			break
 		}
@@ -510,6 +511,10 @@ func (a *App) layoutComic(gtx layout.Context) {
 			a.mark.clicked = true
 			continue
 		}
+		if action == keys.Download {
+			a.get.clicked = true
+			continue
+		}
 		a.Blur = !a.Blur
 	}
 	b := a.book
@@ -519,11 +524,25 @@ func (a *App) layoutComic(gtx layout.Context) {
 		b.mark(!a.finished())
 	}
 	a.mark.label = markLabel("", a.finished())
+	if a.get.clicked {
+		a.get.clicked = false
+		if b.get != nil {
+			b.get()
+		}
+		if a.book != b || a.view != viewComic {
+			return // It went to the one in the library.
+		}
+	}
 	info := b.Info()
 	text := detailText{
 		title: info.Name(), lines: info.Details(), summary: info.Summary,
 		action: "Read", what: "Pages", status: fmt.Sprint(b.PageCount()),
 		buttons: []*button{&a.mark},
+	}
+	if b.get != nil {
+		if a.get.label = a.downloadLabel(b.entry()); a.get.label != "" {
+			text.buttons = append(text.buttons, &a.get)
+		}
 	}
 	if b.parent != "" { // It is all that there is of a series.
 		if text.title != b.parent {
@@ -562,7 +581,7 @@ func (a *App) layoutComic(gtx layout.Context) {
 	switch {
 	case open >= 0:
 		a.lookAt(open)
-	case a.mark.clicked:
+	case a.mark.clicked || a.get.clicked:
 		a.host.Invalidate() // It is handled in the next frame.
 	case a.pages.read.clicked:
 		a.readOn()

@@ -105,6 +105,16 @@ func newFile(name string, f *os.File) (*File, error) {
 	return b, nil
 }
 
+// Identify checks that an open file is a comic, and returns its fingerprint and the
+// number of its pages.
+func Identify(f *os.File) (id string, pages int, err error) {
+	b, err := newFile("", f)
+	if err != nil {
+		return "", 0, err
+	}
+	return b.Fingerprint(), b.PageCount(), nil
+}
+
 func titleFromPath(name string) string {
 	base := filepath.Base(name)
 	return Clean(strings.TrimSuffix(base, filepath.Ext(base)))

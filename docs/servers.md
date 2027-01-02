@@ -37,6 +37,32 @@ The top row of a server's first page has what to continue with, if the server
 lists that. In Kavita this is "On Deck", which has to be on your dashboard there.
 Pinned tabs have the same row, with what you are reading anywhere on that server.
 
+## Downloads
+
+Comics are streamed, so nothing has to be downloaded to read it. To keep a copy, press
+`d` on a comic, or `D` for a whole series; there are buttons for both on their pages. The
+first time, cbzread asks for a folder, which becomes part of your library. The settings
+can change it, under "Library", or `"downloads": "~/Comics/Downloads"` in the config
+file. A series gets a folder of its own. The same key stops a download.
+
+- A small sign on the cover shows which comics you have. "Show download" goes to the copy,
+  which starts at the page that you had reached on the server. From then on, the two each
+  have their own progress.
+- Downloads run one after the other, also while you read, and end when you quit. What is
+  not complete is removed.
+- Only CBZ files can be downloaded, since cbzread reads nothing else. CBR, PDF and EPUB
+  files can be streamed if the server does that.
+- In Kavita, your account needs the permission to download.
+- Comics that a server cannot stream can be downloaded too. Those that have to be bought or
+  borrowed cannot.
+
+## Filters and other lists
+
+If a server offers other orders, filters or lists for a page, a button with a funnel shows
+them at the top. Pinning such a page keeps the filter.
+
+## Marking a series
+
 Marking a whole series sends Kavita one request for each issue, which can take a
 while for a long one. cbzread shows how many are left, and waits up to two minutes
 for them when you quit.

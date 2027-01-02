@@ -30,6 +30,8 @@ type Library struct {
 	ConfigPath, Wrong string
 	Keep              bool     // the folder on screen can be added to the library
 	Beside            []string // the other comics in the folder of the one on screen
+	Downloads         string   // the folder for comics from servers, or ""
+	FixedDownloads    bool     // that is in the config file
 	Tab               string   // the tab to show, if not the one last used
 	Named             bool     // the user named what is on screen, so it is not the library
 }
@@ -288,6 +290,9 @@ func (a *App) libraryRows() []settingsRow {
 			{label: "Folder…", do: func() { a.addFolder(a.host.AddFolder) }},
 			{label: "Server…", do: func() { a.change(a.host.AddServer, 0, nil) }},
 		}}}, rows...)
+	}
+	if len(a.servers) > 0 && a.host.PickDownloads != nil {
+		rows = append(rows, a.downloadRow())
 	}
 	var sorts []chip
 	for i, label := range sortNames {

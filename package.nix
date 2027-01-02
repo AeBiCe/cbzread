@@ -20,6 +20,7 @@ buildGoModule {
       ./parent.go
       ./reader.go
       ./picker.go
+      ./downloads.go
       ./files.go
       ./server.go
       ./link.go

@@ -37,6 +37,14 @@ at a time and only for reading. It does so for no other folder, file type or lin
 leads out of the folder. The next time cbzread starts, the folder is part of the sandbox
 like the others. This was added after the review below.
 
+The reader cannot save a download by itself either. It asks the second process for a new
+file, which that makes in the folder that you picked for downloads and passes on open. The
+reader says what the comic and its series are called, but the second process turns that
+into the name of a CBZ file and at most one folder. It never replaces a file, and removes
+those that are not complete. So a reader that was taken over can fill the disk with new CBZ
+files there, but not change those you have. Before a download is kept, the reader checks
+that it is a comic. This was added after the review below.
+
 The second process is also the only one that can add folders and servers, which it
 keeps in `~/.config/cbzread/added.json`, readable only by you. The reader can ask
 for a window to add one, but has no say in what is added, because a hostile comic or
@@ -64,7 +72,7 @@ Without a server there are no network connections. With one,
 there are only connections to that server: links and redirects to anywhere else
 are refused, certificates are always checked, and neither the log nor any
 message shows the server's address with its key. Comics from a server are kept in
-memory only.
+memory only, unless you download them.
 
 ## Review of 2027-01-01
 

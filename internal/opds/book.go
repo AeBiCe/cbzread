@@ -1,6 +1,7 @@
 package opds
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -54,13 +55,26 @@ func (c *Client) Open(e Entry) *Book {
 // ID identifies a comic, also in later runs. The address may contain a key, so
 // the ID is a hash of it.
 func (e Entry) ID() string {
-	sum := sha256.Sum256([]byte(e.Stream))
+	sum := sha256.Sum256([]byte(cmp.Or(e.Stream, e.File.Address)))
 	return "opds:" + hex.EncodeToString(sum[:16])
 }
 
-func (b *Book) ID() string       { return b.id }
-func (b *Book) Info() comic.Info { return b.entry.Info }
-func (b *Book) PageCount() int   { return b.entry.Pages }
+func (b *Book) ID() string { return b.id }
+
+func (b *Book) Info() comic.Info {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.entry.Info
+}
+
+// Describe replaces what Info returns, when more is known.
+func (b *Book) Describe(i comic.Info) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.entry.Info = i
+}
+
+func (b *Book) PageCount() int { return b.entry.Pages }
 
 func (b *Book) Close() error {
 	b.cancel()

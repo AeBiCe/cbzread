@@ -716,7 +716,7 @@ func (a *App) readerKeys(gtx layout.Context) {
 		action, ok := a.in.next(gtx, keys.Left, keys.Right, keys.Up, keys.Down, keys.PageUp, keys.PageDown,
 			keys.HalfUp, keys.HalfDown, keys.First, keys.Last, keys.Select,
 			keys.OnePage, keys.TwoPages, keys.Webtoon, keys.NextMode, keys.ShiftPairs, keys.Fit, keys.NextIssue, keys.PreviousIssue,
-			keys.Thumbnails, keys.Bars, keys.ZoomIn, keys.ZoomOut, keys.ZoomReset, keys.NextBubble, keys.PreviousBubble)
+			keys.Thumbnails, keys.Bars, keys.ZoomIn, keys.ZoomOut, keys.ZoomReset, keys.NextBubble, keys.PreviousBubble, keys.Download)
 		if !ok {
 			return
 		}
@@ -767,6 +767,14 @@ func (a *App) readerKeys(gtx layout.Context) {
 			a.shiftPairs()
 		case keys.Fit:
 			a.setBookFit((r.fit + 1) % fits)
+		case keys.Download:
+			if b := a.book; b.get == nil {
+				break
+			} else if a.localCopy(b.entry()) != "" {
+				a.notify("You have downloaded this one") // Going there would be a surprise.
+			} else {
+				b.get()
+			}
 		case keys.Bars:
 			r.showBar = !r.showBar
 		case keys.NextIssue:

@@ -1,12 +1,15 @@
 package opds
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -337,5 +340,141 @@ func TestReference(t *testing.T) {
 	c, _ := New("https://a.example/opds", false)
 	if got := c.Address("//evil.example/x"); got != "" {
 		t.Errorf("accepted %s", got)
+	}
+}
+
+func TestAcquisition(t *testing.T) {
+	link := func(rel, kind, href, more string) string {
+		return `<entry><title>A</title><link rel="http://opds-spec.org/acquisition` + rel + `" type="` + kind + `" href="` + href + `"` + more + `</entry>`
+	}
+	f := parse(t, `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">`+
+		link("/open-access", "application/x-cbz", "/d/1", ` title="One%20%231.cbz"/>`)+ // Kavita
+		link("", "application/vnd.comicbook+zip", "/d/Two.cbz", ` length="70"/>`)+ // Codex
+		link("", "application/zip", "/d/3", "/>")+ // Komga
+		link("", "application/octet-stream", "/d/Four.cbz", "/>")+
+		link("", "application/x-cbr", "/d/5.cbr", "/>")+
+		link("", "application/epub+zip", "/d/6", "/>")+
+		link("/buy", "application/x-cbz", "https://shop.example/7", "/>")+
+		link("", "application/x-cbz", "https://evil.example/8.cbz", "/>")+
+		link("", "application/zip", "/d/9", `><opds:indirectAcquisition type="application/x-cbz"/></link>`)+
+		link("/sample", "application/x-cbz", "/d/10.cbz", "/>")+
+		`<entry><title>A</title><link rel="collection" type="application/atom+xml" href="/series/1"/>
+		 <link rel="http://opds-spec.org/acquisition" type="application/x-cbz" href="/d/11"/>
+		 <link rel="http://opds-spec.org/image/thumbnail" type="image/png" href="data:image/png;base64,QUJD"/></entry>`+
+		`</feed>`)
+	for i, want := range []struct {
+		address, name string
+		size          int64
+		why           string
+	}{
+		{"/d/1", "One #1", 0, ""}, {"/d/Two.cbz", "Two", 70, ""}, {"/d/3", "", 0, ""}, {"/d/Four.cbz", "Four", 0, ""},
+		{"", "", 0, "CBR"}, {"", "", 0, "EPUB"}, {"", "", 0, "website"}, {"", "", 0, "website"}, {"", "", 0, "website"}, {"", "", 0, "does not let"},
+		{"/d/11", "", 0, ""},
+	} {
+		e := f.Entries[i]
+		if want.address != "" {
+			want.address = "https://comics.example" + want.address
+		}
+		if e.File != (File{want.address, want.name, want.size}) || !strings.Contains(e.Why(), want.why) || (want.why == "") != e.Downloads() {
+			t.Errorf("%d: %+v, %q", i+1, e.File, e.Why())
+		}
+	}
+	last := f.Entries[10]
+	if last.Feed != "" {
+		t.Error("a comic became a folder, because it says what series it is in")
+	}
+	c, _ := New("https://comics.example", false)
+	if data, err := c.Cover(context.Background(), last.Thumb); string(data) != "ABC" {
+		t.Error(data, err)
+	}
+	// Names must not get the file out of its folder.
+	for name, want := range map[string]string{"../../etc/x.cbz": "x", `..\\..\\y.CBZ`: "y", "a%2Fb.cbz": "b", ".cbz": "", "notes.txt": "", "..": ""} {
+		if got := fileName(name); got != want {
+			t.Errorf("%q: %q", name, got)
+		}
+	}
+}
+
+func TestFacets(t *testing.T) {
+	f := parse(t, `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" xmlns:thr="http://purl.org/syndication/thread/1.0">
+	  <link rel="http://opds-spec.org/facet" href="/a" title="Name" opds:facetGroup="Order" opds:activeFacet="true"/>
+	  <link rel="http://opds-spec.org/facet" href="/b" title="Date" opds:facetGroup="Order" thr:count="12"/>
+	  <link rel="http://opds-spec.org/facet" href="https://evil.example/" title="Evil"/>
+	  <link rel="http://opds-spec.org/sort/new" type="application/atom+xml" href="/new"/>
+	  <link rel="http://opds-spec.org/featured" type="application/atom+xml" href="/best" title="Our best"/>
+	  <link rel="start" type="application/atom+xml" href="/"/>
+	</feed>`)
+	const at = "https://comics.example"
+	if want := []Link{{"Name", "Order", at + "/a", true, 0}, {"Date", "Order", at + "/b", false, 12}}; !slices.Equal(f.Facets, want) {
+		t.Errorf("%+v", f.Facets)
+	}
+	if want := []Link{{Title: "New", Address: at + "/new"}, {Title: "Our best", Address: at + "/best"}}; !slices.Equal(f.Lists, want) {
+		t.Errorf("%+v", f.Lists)
+	}
+}
+
+func TestDownload(t *testing.T) {
+	old := stalled
+	stalled = 200 * time.Millisecond
+	defer func() { stalled = old }()
+	hang := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/named":
+			w.Header().Set("Content-Disposition", `attachment; filename="x.cbz"; filename*=UTF-8''Caf%C3%A9%201.cbz`)
+			w.Write(bytes.Repeat([]byte("ab"), 1e6))
+		case "/plain":
+			w.Write([]byte("abc"))
+		case "/refused":
+			w.WriteHeader(http.StatusForbidden)
+		case "/short":
+			w.Header().Set("Content-Length", "100")
+			w.Write([]byte("abc"))
+		case "/hangs":
+			w.Write([]byte("abc"))
+			w.(http.Flusher).Flush()
+			<-hang
+		case "/entry":
+			io.WriteString(w, `<entry xmlns="http://www.w3.org/2005/Atom"><title>B</title><summary>All of it</summary><author><name>W</name></author>
+				<link rel="http://opds-spec.org/acquisition" type="application/x-cbz" href="/plain"/></entry>`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer s.Close()
+	defer close(hang)
+	c, err := New(s.URL, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) (name string, size int64, n int, err error) {
+		var buf bytes.Buffer
+		e := Entry{File: File{Address: s.URL + path}}
+		e.Info.Title = "Title"
+		last := int64(0)
+		err = c.Download(context.Background(), e, func(a string, b int64) (io.Writer, error) {
+			name, size = a, b
+			return &buf, nil
+		}, func(done int64) { last = done })
+		if last != int64(buf.Len()) {
+			t.Errorf("%s: says %d of %d", path, last, buf.Len())
+		}
+		return name, size, buf.Len(), err
+	}
+	if name, _, n, err := get("/named"); name != "Café 1" || n != 2e6 || err != nil {
+		t.Error(name, n, err)
+	}
+	if name, size, n, err := get("/plain"); name != "Title" || size != 3 || n != 3 || err != nil {
+		t.Error(name, size, n, err)
+	}
+	for path, want := range map[string]string{"/refused": "may not be allowed to download", "/short": "unexpected EOF", "/hangs": "too long", "/gone": ErrMissing.Error()} {
+		if _, _, _, err := get(path); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	e := Entry{Full: s.URL + "/entry"}
+	e.Info.Title = "B, from the feed"
+	if e, err = c.Complete(context.Background(), e); err != nil || !e.Downloads() || e.Info.Summary != "All of it" || e.Info.Writer != "W" || e.Info.Title != "B, from the feed" {
+		t.Errorf("%+v, %v", e, err)
 	}
 }

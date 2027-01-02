@@ -40,53 +40,12 @@ func Scan(ctx context.Context, roots []string, found func(Entry), problem func(e
 // ScanSome looks only in some of the roots.
 func ScanSome(ctx context.Context, roots, some []string, found func(Entry), problem func(error)) {
 	seen := map[string]bool{}
-	reals := make([]string, len(roots))
-	for i, root := range roots {
-		// The user named the root, so it may itself be a link.
-		real, err := filepath.EvalSymlinks(root)
-		if err == nil {
-			real, err = filepath.Abs(real)
-		}
-		if err != nil {
-			problem(err)
-			continue
-		}
-		reals[i] = real
-	}
-	innermost := func(p string) string {
-		best := -1
-		for i, real := range reals {
-			if real != "" && strings.HasPrefix(p, strings.TrimSuffix(real, "/")+"/") && (best < 0 || len(real) > len(reals[best])) {
-				best = i
-			}
-		}
-		if best < 0 {
-			return ""
-		}
-		return roots[best]
-	}
+	reals := realPaths(roots, problem)
 	add := func(p, root string, added time.Time) {
-		if seen[p] {
-			return
+		if !seen[p] {
+			seen[p] = true
+			found(entry(p, root, innermost(roots, reals, p), added))
 		}
-		seen[p] = true
-		e := Entry{Path: p, Added: added}
-		if root != "" {
-			e.Root = innermost(p)
-		}
-		b, err := Open(p)
-		if err != nil {
-			e.Err = err
-			e.Info.Title = titleFromPath(p)
-		} else {
-			e.ID, e.Info, e.Pages = b.Fingerprint(), b.Info(), b.PageCount()
-			b.Close()
-		}
-		e.Group = e.Info.Series
-		if dir := filepath.Dir(p); e.Group == "" && root != "" && dir != root {
-			e.Group = Clean(filepath.Base(dir))
-		}
-		found(e)
 	}
 	for i, real := range reals {
 		if real == "" || !slices.Contains(some, roots[i]) {
@@ -126,6 +85,74 @@ func ScanSome(ctx context.Context, roots, some []string, found func(Entry), prob
 			return nil
 		})
 	}
+}
+
+// ScanFile looks at a single file, which must be in one of the roots and not be a
+// link. It reports false if it is in none of them.
+func ScanFile(roots []string, path string) (Entry, bool) {
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		path = filepath.Join(dir, filepath.Base(path))
+	}
+	reals := realPaths(roots, func(error) {})
+	root := innermost(roots, reals, path)
+	if root == "" {
+		return Entry{}, false
+	}
+	return entry(path, reals[slices.Index(roots, root)], root, time.Now()), true
+}
+
+// realPaths returns the paths of the roots without links, or "" for those that cannot be
+// read. The user named the root, so it may itself be a link.
+func realPaths(roots []string, problem func(error)) []string {
+	reals := make([]string, len(roots))
+	for i, root := range roots {
+		real, err := filepath.EvalSymlinks(root)
+		if err == nil {
+			real, err = filepath.Abs(real)
+		}
+		if err != nil {
+			problem(err)
+			continue
+		}
+		reals[i] = real
+	}
+	return reals
+}
+
+// innermost returns the root that a file is in, or "" if there is none.
+func innermost(roots, reals []string, p string) string {
+	best := -1
+	for i, real := range reals {
+		if real != "" && strings.HasPrefix(p, strings.TrimSuffix(real, "/")+"/") && (best < 0 || len(real) > len(reals[best])) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return ""
+	}
+	return roots[best]
+}
+
+// entry reads what the library has to know about a comic. real is the folder in which
+// it was found, or "" if it was given itself.
+func entry(p, real, root string, added time.Time) Entry {
+	e := Entry{Path: p, Added: added}
+	if real != "" {
+		e.Root = root
+	}
+	b, err := Open(p)
+	if err != nil {
+		e.Err = err
+		e.Info.Title = titleFromPath(p)
+	} else {
+		e.ID, e.Info, e.Pages = b.Fingerprint(), b.Info(), b.PageCount()
+		b.Close()
+	}
+	e.Group = e.Info.Series
+	if dir := filepath.Dir(p); e.Group == "" && real != "" && dir != real {
+		e.Group = Clean(filepath.Base(dir))
+	}
+	return e
 }
 
 // Series is a group of comics that belong together, in reading order.

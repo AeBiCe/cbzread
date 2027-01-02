@@ -2,6 +2,7 @@ package opds
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -15,7 +16,10 @@ import (
 	"cbzread/internal/comic"
 )
 
-const maxEntries = 5000 // in one page of a feed
+const (
+	maxEntries = 5000 // in one page of a feed
+	maxLinks   = 200  // of each kind, that lead from it to others
+)
 
 // Feed is a page of the catalog.
 type Feed struct {
@@ -23,6 +27,17 @@ type Feed struct {
 	Entries []Entry
 	Next    string // the address of the next page, if there is one
 	Search  string // the address of the search description or template
+	Facets  []Link // other selections or orders of the same list
+	Lists   []Link // other lists that the server points to, such as what is new
+}
+
+// Link leads to another feed.
+type Link struct {
+	Title   string
+	Group   string // what facets that exclude each other have in common
+	Address string
+	Active  bool // it is the one being shown
+	Count   int  // how many there are, or 0 if that is not known
 }
 
 // Entry is either a folder, if it has a Feed, or a comic, if it has a Stream.
@@ -37,6 +52,11 @@ type Entry struct {
 	// Page is the last page read, counted from zero, or -1.
 	Page     int
 	Finished bool
+
+	File      File   // the whole comic, if it can be downloaded
+	Format    string // of the file, if cbzread cannot read it
+	Elsewhere bool   // it has to be bought or borrowed
+	Full      string // the address of all that is known about it, if this is not all
 }
 
 // IsSeries guesses from the address whether the feed has the issues of one
@@ -77,6 +97,14 @@ type xmlLink struct {
 	Href     string `xml:"href,attr"`
 	Count    int    `xml:"http://vaemendis.net/opds-pse/ns count,attr"`
 	LastRead *int   `xml:"http://vaemendis.net/opds-pse/ns lastRead,attr"`
+	Title    string `xml:"title,attr"`
+	Length   int64  `xml:"length,attr"`
+	Group    string `xml:"http://opds-spec.org/2010/catalog facetGroup,attr"`
+	Active   bool   `xml:"http://opds-spec.org/2010/catalog activeFacet,attr"`
+	Entries  int    `xml:"http://purl.org/syndication/thread/1.0 count,attr"`
+	Indirect []struct {
+		Type string `xml:"type,attr"`
+	} `xml:"http://opds-spec.org/2010/catalog indirectAcquisition"`
 }
 
 type xmlText struct {
@@ -110,7 +138,16 @@ const (
 	relImage  = "http://opds-spec.org/image"
 	relThumb  = "http://opds-spec.org/image/thumbnail"
 	relStream = "http://vaemendis.net/opds-pse/stream"
+	relFacet  = "http://opds-spec.org/facet"
 )
+
+// lists are the relations of feeds that stand on their own, and what to call those
+// without a title.
+var lists = map[string]string{
+	"http://opds-spec.org/sort/new": "New", "http://opds-spec.org/sort/popular": "Popular",
+	"http://opds-spec.org/featured": "Featured", "http://opds-spec.org/recommended": "Recommended",
+	"http://opds-spec.org/shelf": "Your shelf", "http://opds-spec.org/subscriptions": "Your subscriptions",
+}
 
 // Root is the address of the first page of the catalog.
 func (c *Client) Root() string { return c.root.String() }
@@ -139,6 +176,16 @@ func parseFeed(data []byte, base *url.URL) (*Feed, error) {
 			// Prefer a feed, which needs one request less.
 			if f.Search == "" || isFeed(l.Type) {
 				f.Search = resolve(base, l.Href)
+			}
+		case relFacet:
+			to := Link{Title: comic.Clean(l.Title), Group: comic.Clean(l.Group), Address: resolve(base, l.Href), Active: l.Active, Count: l.Entries}
+			if to.Title != "" && to.Address != "" && len(f.Facets) < maxLinks {
+				f.Facets = append(f.Facets, to)
+			}
+		default:
+			to := Link{Title: cmp.Or(comic.Clean(l.Title), lists[l.Rel]), Address: resolve(base, l.Href)}
+			if lists[l.Rel] != "" && to.Address != "" && len(f.Lists) < maxLinks {
+				f.Lists = append(f.Lists, to)
 			}
 		}
 	}
@@ -192,6 +239,15 @@ func (x xmlEntry) entry(base *url.URL) Entry {
 	stated := false
 	for _, l := range x.Links {
 		address := resolve(base, l.Href)
+		if picture := l.Rel == relImage || l.Rel == relThumb; picture && strings.HasPrefix(l.Href, embedded) {
+			address = l.Href
+		} else if picture && strings.HasPrefix(l.Type, "image/svg") {
+			continue
+		}
+		if strings.HasPrefix(l.Rel, relAcquisition) {
+			e.acquire(l, address)
+			continue
+		}
 		if address == "" {
 			continue
 		}
@@ -207,12 +263,19 @@ func (x xmlEntry) entry(base *url.URL) Entry {
 			e.Cover = address
 		case relThumb, "http://opds-spec.org/thumbnail", "x-stanza-cover-image-thumbnail":
 			e.Thumb = address
-		case "self", "alternate", "related", "start", "up", "search", "next", "previous":
+		case "alternate":
+			if isFeed(l.Type) && strings.Contains(l.Type, "type=entry") {
+				e.Full = address
+			}
+		case "self", "related", "start", "up", "search", "next", "previous", "collection":
 		default:
 			if isFeed(l.Type) && !strings.Contains(l.Type, "type=entry") && (e.Feed == "" || (l.Rel == "subsection" && !stated)) {
 				e.Feed, stated = address, l.Rel == "subsection"
 			}
 		}
+	}
+	if !stated && (e.Stream != "" || e.Downloads() || e.Format != "" || e.Elsewhere) {
+		e.Feed = "" // It is a comic, and this only leads to others like it.
 	}
 	if e.Cover == "" {
 		e.Cover = e.Thumb

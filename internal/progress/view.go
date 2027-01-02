@@ -32,8 +32,16 @@ type View struct {
 	Scheme *theme.Palette `json:"scheme,omitempty"`
 	// Explained has the things that the user was told once.
 	Explained []string `json:"explained,omitempty"`
+	// Downloaded has the comics from servers that were downloaded, the last one last.
+	Downloaded []Downloaded `json:"downloaded,omitempty"`
 	// Series has those with settings of their own, the one used last first.
 	Series []SeriesView `json:"series,omitempty"`
+}
+
+// Downloaded says which local comic is a copy of one on a server.
+type Downloaded struct {
+	Comic string `json:"comic"` // the ID of the one on the server
+	File  string `json:"file"`  // the fingerprint of the copy
 }
 
 func viewPath(path string) string {

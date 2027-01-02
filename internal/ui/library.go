@@ -529,6 +529,9 @@ func (a *App) libraryStatus(gtx layout.Context, room int, status string, typing,
 		a.problemsTab.label = count(len(a.problems), "problem")
 		buttons = append(buttons, &a.problemsTab)
 	}
+	if a.openFolder().hasFacets() {
+		buttons = append(buttons, &a.facets)
+	}
 	if pin {
 		buttons = append(buttons, &a.pin)
 	}
@@ -548,6 +551,9 @@ func (a *App) libraryButtons() {
 	case a.problemsKey || (len(a.problems) > 0 && a.problemsTab.clicked):
 		a.problemsTab.clicked, a.problemsKey = false, false
 		a.showProblems()
+	case a.facets.clicked:
+		a.facets.clicked = false
+		a.openMenu(-1, a.facetMenu)
 	case a.host.Choose != nil && a.view == viewLibrary && a.open.clicked:
 		a.open.clicked = false
 		a.pickFile()

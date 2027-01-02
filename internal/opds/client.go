@@ -32,6 +32,7 @@ const (
 type Error struct {
 	msg       string
 	temporary bool
+	status    int // the HTTP status, or 0
 }
 
 func (e *Error) Error() string { return e.msg }
@@ -165,11 +166,12 @@ func (c *Client) open(ctx context.Context, address string) (*http.Response, erro
 	resp.Body.Close()
 	switch code := resp.StatusCode; {
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
-		return nil, &Error{msg: fmt.Sprintf("the server refused access (HTTP %d); check the key or password in its address", code)}
+		return nil, &Error{msg: fmt.Sprintf("the server refused access (HTTP %d); check the key or password in its address", code), status: code}
 	default:
 		return nil, &Error{
 			msg:       fmt.Sprintf("the server answered HTTP %d %s", code, http.StatusText(code)),
 			temporary: code >= 500 || code == http.StatusTooManyRequests,
+			status:    code,
 		}
 	}
 }
@@ -213,6 +215,9 @@ func (c *Client) document(ctx context.Context, address string) ([]byte, *url.URL
 
 // Cover fetches a cover.
 func (c *Client) Cover(ctx context.Context, address string) ([]byte, error) {
+	if strings.HasPrefix(address, embedded) {
+		return embeddedImage(address)
+	}
 	return c.image(ctx, address, c.covers)
 }
 

@@ -61,6 +61,8 @@ var (
 	iconServer   = strokes(square(3, 3.5, 17, 9), square(3, 11, 17, 16.5), []float32{6, 6.25, 6.5, 6.25}, []float32{6, 13.75, 6.5, 13.75})
 	iconPin      = strokes(pin...)
 	iconUnpin    = strokes(append(slices.Clone(pin), []float32{3, 3, 17, 17})...)
+	iconDownload = strokes([]float32{10, 3, 10, 12.5}, []float32{6, 8.5, 10, 12.5, 14, 8.5}, []float32{3.5, 13.5, 3.5, 17, 16.5, 17, 16.5, 13.5})
+	iconFilter   = strokes([]float32{4, 4, 17, 4, 11.75, 10.5, 11.75, 16.5, 8.25, 14.5, 8.25, 10.5, 3, 4, 4, 4})
 	iconSearch   = strokes(circle(9, 9, 5.5, 2), []float32{13, 13, 17, 17})
 	iconRefresh  = strokes(circle(10, 10, 6, 1.76), []float32{16, 3, 16, 6.5, 12.5, 6.5})
 )

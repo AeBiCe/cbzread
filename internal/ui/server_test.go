@@ -23,13 +23,18 @@ import (
 
 // fakeKavita behaves like Kavita's OPDS server where it matters here.
 type fakeKavita struct {
-	alone int // the series with a single issue
+	alone  int           // the series with a single issue
+	refuse bool          // downloads
+	slow   chan struct{} // if set, downloads stop half way until it is closed
+	broken int           // the chapter whose file is no comic
+	bought bool          // comics can only be downloaded, not streamed
 	*httptest.Server
 	mu       sync.Mutex
 	progress map[int]int // pages read by chapter, as Kavita counts
 	saves    int
 	down     bool
-	bare     bool // no covers
+	bare     bool   // no covers
+	extra    string // in every feed
 	fetched  map[string]int
 	unpack   chan struct{} // if set, pages wait until it is closed
 	query    chan struct{} // the same for series
@@ -75,7 +80,7 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	feed := func(title string, entries ...string) {
 		fmt.Fprintf(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:p="http://vaemendis.net/opds-pse/ns"><title>%s</title>
-			<link rel="search" type="application/opensearchdescription+xml" href="/api/opds/SECRETKEY/search"/>%s</feed>`, title, strings.Join(entries, ""))
+			<link rel="search" type="application/opensearchdescription+xml" href="/api/opds/SECRETKEY/search"/>%s%s</feed>`, title, k.extra, strings.Join(entries, ""))
 	}
 	picture := func(n int, size image.Point) {
 		img := image.NewRGBA(image.Rectangle{Max: size})
@@ -116,6 +121,30 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><Url type="application/atom+xml" template="/api/opds/SECRETKEY/series?query={searchTerms}"/></OpenSearchDescription>`)
 	case path == "/series":
 		feed(q.Get("query"), folder("Found "+q.Get("query"), "Format: Archive", "series/5", "series-cover?seriesId=5"))
+	case strings.Contains(path, "/download/"):
+		var chapter, number int
+		fmt.Sscanf(path[strings.Index(path, "/chapter/"):], "/chapter/%d/download/Issue %d", &chapter, &number)
+		if k.refuse {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		data := issueFile(chapter)
+		if chapter == k.broken {
+			data = []byte("<html>Please log in</html>")
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		half := len(data) / 2
+		w.Write(data[:half])
+		if slow := k.slow; slow != nil {
+			w.(http.Flusher).Flush()
+			k.mu.Unlock()
+			select {
+			case <-slow:
+			case <-r.Context().Done():
+			}
+			k.mu.Lock()
+		}
+		w.Write(data[half:])
 	case strings.HasPrefix(path, "/series/"):
 		id, _ := strconv.Atoi(strings.TrimPrefix(path, "/series/"))
 		var all []string
@@ -127,8 +156,9 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			all = append(all, fmt.Sprintf(`<entry><title>◔ Issue #%d</title><summary>File Type: zip - 30 MB     Summary: What happens in issue %d.</summary>
 				<link rel="http://opds-spec.org/image" type="image/jpeg" href="/api/image/chapter-cover?chapterId=%d&amp;apiKey=KEY"/>
-				<link rel="http://vaemendis.net/opds-pse/stream" type="image/jpeg" p:count="%d" %s href="/api/opds/SECRETKEY/image?libraryId=1&amp;seriesId=%d&amp;volumeId=1&amp;chapterId=%d&amp;pageNumber={pageNumber}"/></entry>`,
-				i+1, i+1, chapter, pagesPerIssue, read, id, chapter))
+				<link rel="http://opds-spec.org/acquisition/open-access" type="application/x-cbz" title="Issue%%20%d.cbz" href="/api/opds/SECRETKEY/series/%d/volume/1/chapter/%d/download/Issue%%20%d.cbz"/>
+				<link rel="%s" type="image/jpeg" p:count="%d" %s href="/api/opds/SECRETKEY/image?libraryId=1&amp;seriesId=%d&amp;volumeId=1&amp;chapterId=%d&amp;pageNumber={pageNumber}"/></entry>`,
+				i+1, i+1, chapter, i+1, id, chapter, i+1, map[bool]string{true: "none", false: "http://vaemendis.net/opds-pse/stream"}[k.bought], pagesPerIssue, read, id, chapter))
 		}
 		feed("Series - Storyline", all...)
 	case path == "/image":

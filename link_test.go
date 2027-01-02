@@ -387,6 +387,29 @@ func standIn() int {
 		}, func(error) {})
 		return 20 + found
 	}
+	if dir, ok := strings.CutPrefix(s.Wrong, "save in "); ok {
+		if os.WriteFile(filepath.Join(dir, "x.cbz"), nil, 0o600) == nil {
+			return 104
+		}
+		for i, keep := range []bool{true, false, true} {
+			f, err := l.newDownload("S", "Two")
+			if err != nil {
+				return 110 + i
+			}
+			if _, err := f.Write([]byte("comic")); err != nil {
+				return 120 + i
+			}
+			if !keep {
+				f.Drop()
+			} else if _, err := f.Keep(); err != nil {
+				return 130 + i
+			}
+		}
+		if _, err := l.newDownload("S", "unfinished"); err != nil {
+			return 113
+		}
+		return 30
+	}
 	mark := filepath.Join(filepath.Dir(s.Progress), "mark")
 	if _, err := os.Stat(mark); err == nil {
 		return 10 + len(s.Folders)

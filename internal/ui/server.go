@@ -108,7 +108,10 @@ type folder struct {
 	fetched    time.Time // when the entries were asked for
 	refreshing bool
 	then       func() // to do when a part has arrived
-	marking    *bool  // mark all as read or unread when all parts have arrived
+	facets     []opds.Link
+	lists      []opds.Link
+	getting    bool  // download all when all parts have arrived
+	marking    *bool // mark all as read or unread when all parts have arrived
 }
 
 // SetSources adds servers. It must be called before the first call of Layout.
@@ -461,7 +464,7 @@ func (a *App) received(f *folder, feed *opds.Feed, err error) {
 	f.loading, f.err = false, err
 	if err != nil {
 		log.Print(err)
-		f.then, f.marking = nil, nil
+		f.then, f.marking, f.getting = nil, nil, false
 		return
 	}
 	a.addLocal(feed.Entries)
@@ -474,6 +477,9 @@ func (a *App) received(f *folder, feed *opds.Feed, err error) {
 		if f.marking != nil {
 			a.markFolder(f.server, f, *f.marking)
 		}
+		if f.getting {
+			a.downloadAll(f.server, f)
+		}
 		if f.then != nil {
 			f.then()
 		}
@@ -481,7 +487,7 @@ func (a *App) received(f *folder, feed *opds.Feed, err error) {
 	if f.loaded {
 		return
 	}
-	f.loaded, f.search = true, feed.Search
+	f.loaded, f.search, f.facets, f.lists = true, feed.Search, feed.Facets, feed.Lists
 	f.covers, f.comics = false, len(f.entries) > 0
 	for _, e := range f.entries {
 		f.covers = f.covers || e.Thumb != ""
@@ -535,7 +541,7 @@ func (a *App) openEntry(s *server, f *folder, i int) {
 	case e.Stream != "":
 		a.openRemote(s, f, i)
 	default:
-		a.notify("The server cannot stream this one")
+		a.openOther(s, f, i)
 	}
 }
 
@@ -553,6 +559,11 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 	}, a.host.Invalidate)
 	b.mark = func(read bool) { a.markRemote(s, f, read, i) }
 	b.known = func() int { return f.entries[i].Page }
+	b.entry = func() opds.Entry { return f.entries[i] }
+	b.get = func() { a.toggleDownload(s, f.series(), f.entries[i]) }
+	if e.Full != "" {
+		a.completeEntry(s, f, i, func(e opds.Entry) { remote.Describe(e.Info) })
+	}
 	if b.series = e.ID(); f.comics && f.page != "" {
 		b.series = s.Name + ": " + f.page
 	}
@@ -644,12 +655,19 @@ func (a *App) layoutServer(gtx layout.Context) {
 	}
 	if !gtx.Focused(&a.search) {
 		for {
-			action, ok := a.in.next(gtx, keys.Refresh, keys.Pin)
+			action, ok := a.in.next(gtx, keys.Refresh, keys.Pin, keys.Download)
 			if !ok {
 				break
 			}
 			if action == keys.Refresh {
 				a.reload(s, f)
+				continue
+			}
+			if action == keys.Download {
+				a.downloadSelected(s, f)
+				if a.view != viewServer || a.source < 0 || a.servers[a.source] != s {
+					return
+				}
 				continue
 			}
 			if a.togglePin(s, f); a.servers[a.source] != s {
@@ -798,8 +816,13 @@ func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) cellSp
 	switch {
 	case e.Stream != "":
 		sub = readStatus(f.state(i), e.Pages)
+	case e.Feed == "" && e.Downloads():
+		sub = "Only as a download"
 	case e.Feed == "":
 		sub = "Cannot be streamed"
+	}
+	if status := a.downloadStatus(e); status != "" {
+		sub = status
 	}
 	if f.grid.tiles {
 		if sub == "" {
@@ -817,6 +840,9 @@ func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) cellSp
 	}
 	at := a.thumbnail(gtx, img, err, e.Info.Title, sub)
 	drawPart(gtx, at.cover, f.state(i).part(e.Pages))
+	if a.localCopy(e) != "" {
+		drawDownloaded(gtx, at.cover)
+	}
 	return at
 }
 
@@ -877,15 +903,25 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 		a.markAll.label = markLabel("all ", read == len(f.entries))
 		t.buttons = []*button{&a.markAll}
 	}
-	a.markAll.clicked = false
-	marking, reading := false, false
+	if a.getAll.label = a.downloadAllLabel(f); f.loaded && a.getAll.label != "" {
+		t.buttons = append(t.buttons, &a.getAll)
+	}
+	if f.hasFacets() {
+		t.right = []*button{&a.facets}
+	}
+	a.markAll.clicked, a.getAll.clicked, a.facets.clicked = false, false, false
+	marking, reading, getting := false, false, false
 	for f.loaded {
-		action, ok := a.in.next(gtx, keys.Mark, keys.MarkAll, keys.Continue)
+		action, ok := a.in.next(gtx, keys.Mark, keys.MarkAll, keys.Continue, keys.DownloadAll)
 		if !ok {
 			break
 		}
 		if action == keys.Continue {
 			reading = true
+			continue
+		}
+		if action == keys.DownloadAll {
+			getting = true
 			continue
 		}
 		if action == keys.MarkAll {
@@ -926,7 +962,13 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 		a.markFolder(s, f, read != len(f.entries))
 		a.host.Invalidate()
 	}
+	if getting || a.getAll.clicked {
+		a.downloadAll(s, f)
+	}
 	switch {
+	case a.facets.clicked:
+		a.facets.clicked = false
+		a.openMenu(-1, a.facetMenu)
 	case open >= 0:
 		a.openEntry(s, f, open)
 	case (f.detail.read.clicked || reading) && next >= 0:

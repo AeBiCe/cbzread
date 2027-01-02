@@ -52,6 +52,11 @@ type session struct {
 	// latter itself; granted has them by their index.
 	folders []string
 	granted map[int]*os.Root
+
+	saving       sync.Mutex        // guards the following
+	downloads    map[int]*download // nil once the reader has ended
+	lastDownload int
+	made         []string // the folders that were made for downloads
 }
 
 // runParent starts the reader, and again if that asks for it. It returns the exit
@@ -112,6 +117,9 @@ func (p *parent) load() *session {
 		s.Wrong = err.Error()
 	}
 	s.Problems = append(s.Problems, wrong...)
+	if d := cfg.Downloads; d != "" && !slices.ContainsFunc(cfg.Folders, func(f string) bool { return inside(f, d) }) {
+		cfg.Folders = append(cfg.Folders, d)
+	}
 	s.FixedFolders = len(cfg.Folders)
 	for _, srv := range cfg.Servers {
 		s.Servers = append(s.Servers, serverName{srv.Name, srv.AllowHTTP, true})
@@ -135,6 +143,7 @@ func (p *parent) load() *session {
 		s.Servers = append(s.Servers, serverName{srv.Name, srv.AllowHTTP, false})
 	}
 	s.Settings, s.Folders, s.Roots = cfg.Settings, cfg.Folders, cfg.Folders
+	s.Downloads, s.FixedDownloads = downloadFolder(cfg.Downloads, added.Downloads, cfg.Folders), cfg.Downloads != ""
 	if len(p.args) > 0 {
 		s.Roots = p.args
 	}
@@ -160,7 +169,7 @@ func (p *parent) load() *session {
 			p.from = cfg.Folders[0]
 		}
 	}
-	return &session{parent: p, settings: cfg, setup: s, folders: slices.Clone(cfg.Folders), granted: map[int]*os.Root{}}
+	return &session{parent: p, settings: cfg, setup: s, folders: slices.Clone(cfg.Folders), granted: map[int]*os.Root{}, downloads: map[int]*download{}}
 }
 
 // mostBeside is the most comics in a folder for which the reader gets to know the
@@ -202,6 +211,7 @@ func (p *session) run() int {
 	// A window of the picker that is still open can no longer change anything.
 	conn.Close()
 	<-served
+	p.dropDownloads()
 	p.mu.Lock()
 	for _, root := range p.granted {
 		root.Close()
@@ -288,6 +298,12 @@ func (p *session) do(r request) (reply, error) {
 	case doFile:
 		f, err := p.file(r.Index, string(r.File))
 		return reply{file: f}, err
+	case doDownloads:
+		return p.pickDownloads()
+	case doNewDownload:
+		return p.newDownload(r.Series, r.Name)
+	case doKeepDownload, doDropDownload:
+		return p.endDownload(r.Index, r.Do == doKeepDownload)
 	case doAddServer:
 		changed, err := p.askServer(nil)
 		return reply{Changed: changed}, err

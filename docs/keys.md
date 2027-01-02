@@ -42,6 +42,8 @@ are, and a click hides it again.
 | `covers_normal` | `Ctrl+0` | Normal covers |
 | `mark_read` | `u` | Mark a comic as read or unread |
 | `mark_all_read` | `U` | Mark the whole series |
+| `download` | `d` | Download a comic from a server, or stop that |
+| `download_all` | `D` | Download the whole series |
 | `blur` | `b` | Blur unread pages, or not |
 | `problems` | `e` | Show what went wrong |
 | `dismiss_problems` | `d` | Hide what went wrong |

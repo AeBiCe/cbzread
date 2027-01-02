@@ -7,7 +7,7 @@
 <p align="center">A small, fast and secure comic reader for Linux on Wayland.</p>
 
 - **Your comics, anywhere.** Read CBZ files, or stream from Kavita, Komga, Codex
-  and other OPDS servers.
+  and other OPDS servers, or download from them.
 - **Pick up where you left off.** With Kavita and Codex, also on your other devices.
 - **Your way of reading.** One page, two pages or webtoon, with Vim keys or the mouse.
 - **Your colors.** Follows [tinty](https://github.com/tinted-theming/tinty), or uses

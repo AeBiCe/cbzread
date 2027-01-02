@@ -32,9 +32,13 @@ type setup struct {
 	// Only the others can be removed in the program.
 	Folders      []string
 	FixedFolders int
-	Tab          string   // the tab to show, if it is not the one last used
-	Keep         bool     // whether the user can add what is shown to the library
-	Beside       []string // the other comics in the folder of the one in Roots
+	// Downloads is where comics from servers are saved, or "" if the user has to pick
+	// a folder first. If it is in the config file, they cannot.
+	Downloads      string
+	FixedDownloads bool
+	Tab            string   // the tab to show, if it is not the one last used
+	Keep           bool     // whether the user can add what is shown to the library
+	Beside         []string // the other comics in the folder of the one in Roots
 
 	// For the picker:
 	Start string // the folder that it shows first
@@ -65,8 +69,12 @@ const (
 	doSchemes      = "schemes"    // the names of those that tinty has
 	doScheme       = "scheme"     // the colors of one
 	doSchemeFile   = "scheme file"
-	doFiles        = "files" // the comics in a folder that was added since the reader started
-	doFile         = "file"  // one of them, opened
+	doFiles        = "files"         // the comics in a folder that was added since the reader started
+	doFile         = "file"          // one of them, opened
+	doDownloads    = "downloads"     // let the user pick the folder for downloads
+	doNewDownload  = "new download"  // make a file in there, for a comic from a server
+	doKeepDownload = "keep download" // it is complete
+	doDropDownload = "drop download"
 )
 
 // request is what the reader can ask of the parent. The parent must not trust
@@ -74,11 +82,12 @@ const (
 // folder, a server's address or a command. Those only come from the picker and
 // the form, which have never seen a comic or a server.
 type request struct {
-	ID    int
-	Do    string
-	Index int    // of a folder or server in the setup
-	Name  string // of a scheme
-	File  []byte `json:",omitempty"` // the path of a comic in the folder
+	ID     int
+	Do     string
+	Index  int    // of a folder or server in the setup, or a download
+	Name   string // of a scheme or a download
+	Series string `json:",omitempty"` // of a download
+	File   []byte `json:",omitempty"` // the path of a comic in the folder
 }
 
 // reply answers the request with the same ID. With ID 0, it is instead the news
@@ -90,7 +99,8 @@ type reply struct {
 	Changed bool           `json:",omitempty"` // the reader has to start again for it
 	Names   []string       `json:",omitempty"`
 	Scheme  *theme.Palette `json:",omitempty"`
-	// Folder was added to the library, where it has this index.
+	// Folder was added to the library, where it has this index. For a download it is the
+	// file, and the index is that of the download.
 	Folder string   `json:",omitempty"`
 	Index  int      `json:",omitempty"`
 	Files  []listed `json:",omitempty"`
@@ -206,7 +216,7 @@ const (
 // ownWindow reports whether something shows a window, of which there can be only
 // one at a time.
 func ownWindow(do string) bool {
-	return slices.Contains([]string{doOpen, doAddFolder, doAddServer, doEditServer, doSchemeFile}, do)
+	return slices.Contains([]string{doOpen, doAddFolder, doAddServer, doEditServer, doSchemeFile, doDownloads}, do)
 }
 
 // serve answers the reader's requests with do until it ends, and passes on

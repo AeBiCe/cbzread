@@ -17,6 +17,8 @@ import (
 type Added struct {
 	Folders []string `json:"folders,omitempty"`
 	Servers []Server `json:"servers,omitempty"`
+	// Downloads is the folder that they picked for comics from servers.
+	Downloads string `json:"downloads,omitempty"`
 }
 
 // AddedPath returns where the file lives, given that of the config file.
@@ -26,7 +28,7 @@ func AddedPath(config string) string { return filepath.Join(filepath.Dir(config)
 // use, and says so.
 func LoadAdded(name string) (Added, []string, error) {
 	c, wrong, err := Load(name)
-	return Added{c.Folders, c.Servers}, wrong, err
+	return Added{c.Folders, c.Servers, c.Downloads}, wrong, err
 }
 
 // ChangeAdded applies f to the file. Nothing is changed if f returns an error.

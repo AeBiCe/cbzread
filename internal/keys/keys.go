@@ -42,6 +42,8 @@ const (
 	Open         Action = "open"
 	Refresh      Action = "refresh"
 	Pin          Action = "pin"
+	Download     Action = "download"
+	DownloadAll  Action = "download_all"
 	CoversLarger Action = "covers_larger"
 	CoversLess   Action = "covers_smaller"
 	CoversNormal Action = "covers_normal"
@@ -137,6 +139,8 @@ var Groups = []Group{
 		{CoversNormal, "Normal covers", covers, "Ctrl+0"},
 		{Mark, "Mark a comic as read or unread", detail, "u"},
 		{MarkAll, "Mark the whole series", detail, "U"},
+		{Download, "Download a comic from a server, or stop that", browsing | reading, "d"},
+		{DownloadAll, "Download the whole series", detail, "D"},
 		{Blur, "Blur unread pages, or not", detail, "b"},
 		{Problems, "Show what went wrong", covers, "e"},
 		{Dismiss, "Hide what went wrong", problems, "d"},

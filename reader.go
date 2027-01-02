@@ -90,7 +90,15 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 		Quit:   func() { w.Perform(system.ActionClose) },
 		Choose: add(doOpen), AddFolder: add(doAddFolder), ForgetFolder: change(doForgetFolder), KeepFolder: change(doKeepFolder),
 		AddServer: change(doAddServer), EditServer: change(doEditServer), ForgetServer: change(doForgetServer), KeepServer: change(doKeepServer),
-		KeepShown: change(doKeepShown), Restart: change(doRestart),
+		PickDownloads: func() (ui.Added, error) {
+			a, err := l.ask(request{Do: doDownloads})
+			if a.Folder != "" && a.Index >= 0 && !slices.Contains(s.Roots, a.Folder) {
+				others.add(a.Folder, a.Index)
+			}
+			return ui.Added{Folder: a.Folder, Index: a.Index}, err
+		},
+		NewDownload: l.newDownload,
+		KeepShown:   change(doKeepShown), Restart: change(doRestart),
 		Schemes: func() ([]string, error) {
 			a, err := l.ask(request{Do: doSchemes})
 			return a.Names, err
@@ -109,6 +117,7 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 	u.SetSources(sources(l, s.Servers), s.Restore, len(s.Roots) > 0)
 	u.SetLibrary(ui.Library{
 		Folders: s.Folders, Fixed: s.FixedFolders, Schemes: s.Schemes, ConfigPath: s.ConfigPath,
+		Downloads: s.Downloads, FixedDownloads: s.FixedDownloads,
 		Wrong: s.Wrong, Keep: s.Keep, Beside: s.Beside, Tab: s.Tab, Named: !s.Restore,
 	})
 	go func() {

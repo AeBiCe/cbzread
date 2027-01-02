@@ -27,6 +27,7 @@ import (
 	"cbzread/internal/bubbles"
 	"cbzread/internal/comic"
 	"cbzread/internal/keys"
+	"cbzread/internal/opds"
 	"cbzread/internal/pix"
 	"cbzread/internal/progress"
 	"cbzread/internal/settings"
@@ -65,8 +66,13 @@ type Host struct {
 	// is closed. AddFolder and AddServer may be nil, and then so are all.
 	ForgetFolder, KeepFolder                        func(i int) (bool, error)
 	AddServer, EditServer, ForgetServer, KeepServer func(i int) (bool, error)
-	KeepShown                                       func(i int) (bool, error) // add the folder on screen
-	Restart                                         func(i int) (bool, error) // once this window is closed
+	// PickDownloads lets the user pick the folder for comics from servers. Its index is -1
+	// if it is in one of the library's folders already. NewDownload makes a file there.
+	// They may be nil.
+	PickDownloads func() (Added, error)
+	NewDownload   func(series, name string) (*NewFile, error)
+	KeepShown     func(i int) (bool, error) // add the folder on screen
+	Restart       func(i int) (bool, error) // once this window is closed
 	// Schemes are the names of the color schemes that there are, Scheme gets one,
 	// and SchemeFile lets the user pick a file with one. That is nil if they
 	// changed their mind.
@@ -125,6 +131,11 @@ type App struct {
 	found    []comic.Entry
 	version  int // changes with found
 	scanning bool
+
+	downloads   downloads
+	localIDs    map[string]bool // the fingerprints of the comics in the library
+	get, getAll button          // to download
+	facets      button
 
 	problems     []problem
 	problemList  widget.List
@@ -193,6 +204,7 @@ func New(roots []string, store *progress.Store, host Host) *App {
 		open:     button{icon: iconFolder, tip: "Open a comic, or add a folder", action: keys.Open, drop: 4},
 		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{quiet: true, more: true, tip: "Libraries"}, pin: button{icon: iconPin, action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: iconMenu, tip: "Menu", action: keys.Menu},
 		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: iconRefresh, tip: "Look for changes", action: keys.Refresh, drop: 5},
+		get: button{fill: true, action: keys.Download}, getAll: button{fill: true, action: keys.DownloadAll}, facets: button{icon: iconFilter, tip: "Filter, order and other lists", drop: 4},
 		mark: button{fill: true}, markAll: button{fill: true}, onlyUnread: button{quiet: true}, order: button{quiet: true, more: true},
 		resume: grid{tiles: true, low: 112}, lib: newLibrary(), unpinned: map[string]bool{}, tools: map[string]*folderTools{},
 	}
@@ -272,7 +284,11 @@ func (a *App) syncLibrary() (scanning bool) {
 	a.synced = version
 	// Older versions kept progress by path.
 	ids := map[string]string{}
+	a.localIDs = map[string]bool{}
 	for _, e := range found {
+		if e.ID != "" {
+			a.localIDs[e.ID] = true
+		}
 		if _, old := a.progress.Get(e.Path); old && e.ID != "" {
 			ids[e.Path] = e.ID
 		}
@@ -613,6 +629,8 @@ type openBook struct {
 	shelf   *shelf               // nil if there is none
 	mark    func(read bool)      // as read or unread
 	folder  *folder              // of a server, or nil
+	get     func()               // download it, or stop that; nil for a local one
+	entry   func() opds.Entry    // what the server says about it; nil for a local one
 	series  string               // what it belongs to; see SeriesView
 	parent  string               // the series of which it is the only one, or empty
 	summary string               // of that

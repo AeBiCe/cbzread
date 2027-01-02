@@ -147,6 +147,17 @@ func (a *App) addFolder(pick func() (Added, error)) {
 }
 
 func (a *App) added(c Added) {
+	a.addRoot(c)
+	if a.view == viewLibrary || a.atTop() {
+		a.closePanel()
+		a.show(-1)
+	}
+	a.newRoot = c.Folder
+	a.look(c.Folder)
+}
+
+// addRoot makes a folder part of the library.
+func (a *App) addRoot(c Added) {
 	if c.Index >= len(a.lib.Folders) {
 		a.lib.Folders = append(slices.Clone(a.lib.Folders), c.Folder)
 	}
@@ -155,12 +166,6 @@ func (a *App) added(c Added) {
 		a.roots = append(slices.Clone(a.roots), c.Folder)
 	}
 	a.syncPins()
-	if a.view == viewLibrary || a.atTop() {
-		a.closePanel()
-		a.show(-1)
-	}
-	a.newRoot = c.Folder
-	a.look(c.Folder)
 }
 
 // showNew goes to the folder that was just added, once its comics are known.

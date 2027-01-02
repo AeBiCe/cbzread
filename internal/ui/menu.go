@@ -324,6 +324,7 @@ func (a *App) mainMenu() []menuItem {
 			if a.isPinned(s, f) {
 				pin = "Unpin"
 			}
+			add(f.hasFacets() && missing(&a.facets), "Filter, order and other lists", "", func() { a.openMenu(-1, a.facetMenu) })
 			add(f.page != "" && missing(&a.pin), pin, keys.Pin, func() { a.togglePin(s, f) })
 		}
 	case viewComic:
@@ -337,6 +338,10 @@ func (a *App) mainMenu() []menuItem {
 		add(missing(&a.previous) && a.book.shelf.beside(-1) >= 0, "Previous issue", keys.PreviousIssue, func() { a.readBeside(-1) })
 		if missing(&a.thumbs) {
 			all = append(all, menuItem{label: "Thumbnails", action: keys.Thumbnails, active: a.reader.showPane, do: a.reader.togglePane})
+		}
+		if a.book.get != nil {
+			label := a.downloadLabel(a.book.entry())
+			add(label != "" && a.localCopy(a.book.entry()) == "", label, keys.Download, a.book.get)
 		}
 		add(missing(&a.full), "Full screen", keys.Fullscreen, a.host.ToggleFullscreen)
 		all = append(all, a.viewMenu()...)

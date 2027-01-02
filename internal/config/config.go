@@ -20,6 +20,8 @@ type Config struct {
 	// Folders are searched for CBZ files. A leading "~/" means the home folder.
 	Folders []string `json:"folders"`
 	Servers []Server `json:"servers"`
+	// Downloads is where comics from servers are saved.
+	Downloads string `json:"downloads"`
 	// What is set here is what the program starts with, whatever the user chose
 	// in the program before.
 	settings.Settings
@@ -84,6 +86,11 @@ func load(name string) (c Config, wrong []string, err error) {
 	for i, f := range c.Folders {
 		if c.Folders[i], err = full(f); err != nil {
 			return c, nil, fmt.Errorf("folder %w", err)
+		}
+	}
+	if c.Downloads != "" {
+		if c.Downloads, err = full(c.Downloads); err != nil {
+			return c, nil, fmt.Errorf(`"downloads" %w`, err)
 		}
 	}
 	for i, p := range c.Pins {
