@@ -102,11 +102,11 @@ func TestUnsteadyClicks(t *testing.T) {
 		open   int // the selected issue, or -1 if nothing opens
 		events []pointer.Event
 	}{
-		{"over the edge", 0, []pointer.Event{press(272, 600), move(276, 600), release(276, 600)}},
-		{"off the grid", 0, []pointer.Event{press(92, 600), move(86, 600), release(86, 600)}},
+		{"over the edge", 0, []pointer.Event{press(196, 600), move(200, 600), release(200, 600)}},
+		{"off the grid", 0, []pointer.Event{press(24, 600), move(18, 600), release(18, 600)}},
 		{"scrolled", 0, []pointer.Event{press(180, 600), notch, notch, notch, release(180, 600)}},
 		{"dragged away", -1, []pointer.Event{press(180, 600), move(300, 600), release(300, 600)}},
-		{"pressed beside the cells", -1, []pointer.Event{press(86, 600), move(92, 600), release(92, 600)}},
+		{"pressed beside the cells", -1, []pointer.Event{press(18, 600), move(24, 600), release(24, 600)}},
 		{"right button", -1, []pointer.Event{mouse(pointer.Press, pointer.ButtonSecondary, 180, 600), release(180, 600)}},
 	} {
 		for _, each := range []bool{false, true} {

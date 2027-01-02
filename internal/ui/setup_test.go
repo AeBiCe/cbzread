@@ -274,7 +274,7 @@ func TestShowAllToContinue(t *testing.T) {
 func TestNarrow(t *testing.T) {
 	_, d := pinned(t, settings.Settings{})
 	d.a.host.Choose = func() (Added, error) { return Added{}, nil }
-	for _, w := range []int{360, 480, 700, 1100} {
+	for _, w := range []int{300, 480, 700, 1100} {
 		d.size = image.Pt(w, 700)
 		d.a.show(-1)
 		d.settle()
@@ -289,7 +289,7 @@ func TestNarrow(t *testing.T) {
 				for _, it := range d.a.popup.items() {
 					labels += it.label + ","
 				}
-				if got := strings.Contains(labels, "Look for changes"); got != (w <= 700) {
+				if got := strings.Contains(labels, "Look for changes"); got == d.a.refreshing.seen.Equal(d.a.now) {
 					t.Errorf("%d wide, the menu has %s", w, labels)
 				}
 				d.press(key.NameEscape)
@@ -298,7 +298,7 @@ func TestNarrow(t *testing.T) {
 			}
 		}
 	}
-	d.size = image.Pt(360, 700)
+	d.size = image.Pt(300, 700)
 	d.settle()
 	d.tap(&d.a.tabList)
 	d.chooseItem("Kavita")

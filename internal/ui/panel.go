@@ -455,7 +455,7 @@ func (a *App) lookRows() []settingsRow {
 		{title: "Size of the text", note: setNote(s.config.TextSize != nil, ""), chips: steps(fmt.Sprintf("%d%%", percent), percent != 100,
 			func() { a.setTextSize(percent - 10) }, func() { a.setTextSize(100) }, func() { a.setTextSize(percent + 10) })},
 		{title: "Size of the covers", note: setNote(s.config.CoverSize != nil, ""), chips: steps(sizeName(size), size != 0,
-			func() { a.setCoverSize(size - 1) }, func() { a.setCoverSize(0) }, func() { a.setCoverSize(size + 1) })},
+			func() { a.stepCovers(-1) }, func() { a.setCoverSize(0) }, func() { a.stepCovers(1) })},
 		{title: "Rounded corners", note: setNote(s.config.RoundedCorners != nil, ""), chips: onOff(rounded, a.setRounded)},
 	}
 }
@@ -671,7 +671,7 @@ func (a *App) layoutSettingsRow(gtx layout.Context, i int, r settingsRow, on boo
 	if r.field != "" {
 		right.Constraints.Min.X = min(gtx.Dp(260), right.Constraints.Max.X)
 		right.Constraints.Max.X = right.Constraints.Min.X
-		h = searchBar(right, a.th, &a.panel.field, r.field, gtx.Focused(&a.panel.field)).Size.Y + gtx.Dp(6)
+		h = searchBar(right, a.th, &a.panel.field, r.field, nil, gtx.Focused(&a.panel.field)).Size.Y + gtx.Dp(6)
 		right.Constraints = layout.Constraints{Max: image.Pt(max(width-x0, 1), max(gtx.Constraints.Max.Y-h, 0))}
 	}
 	if len(r.chips) > 0 {

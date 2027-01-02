@@ -178,18 +178,10 @@ func (d *driver) click(x, y float32) {
 	d.settle()
 }
 
-// clickButton finds a detail page's button in the right half of the window.
+// clickButton clicks a button of a detail page.
 func (d *driver) clickButton(b *button) {
 	d.t.Helper()
-	for y := float32(60); y < 390; y += 10 {
-		d.queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(600, y)})
-		d.frame()
-		if b.click.Hovered() {
-			d.click(600, y+5)
-			return
-		}
-	}
-	d.t.Fatal("button not found")
+	d.tap(b)
 }
 
 // tap finds a button anywhere in the window and clicks it.
@@ -442,7 +434,7 @@ func TestSearch(t *testing.T) {
 	}
 
 	// The mouse works too, and Down moves from the bar into the results.
-	d.click(550, 26)
+	d.click(850, 26)
 	d.typeText("writer")
 	shown("Long Series Name")
 	d.press(key.NameDownArrow, key.NameReturn)
@@ -774,7 +766,7 @@ func (d *driver) chord(m key.Modifiers, n key.Name) {
 func TestVimKeys(t *testing.T) {
 	d := newDriver(t, makeLibrary(t))
 	d.settle()
-	d.press(key.NameReturn) // The series has 12 issues, in rows of 5.
+	d.press(key.NameReturn) // The series has 12 issues, in rows of 6.
 	g := &d.a.issues.grid
 	at := func(what string, want int) {
 		t.Helper()
@@ -792,15 +784,15 @@ func TestVimKeys(t *testing.T) {
 	at("g, l, g", 1)
 	d.press("L")
 	d.chord(key.ModShift, "$")
-	at("$", 4)
+	at("$", 5)
 	d.chord(key.ModCtrl, "D")
-	at("Ctrl+D", 9)
+	at("Ctrl+D", 11)
 	d.press("0")
-	at("0", 5)
+	at("0", 6)
 	d.chord(key.ModCtrl, "U")
 	at("Ctrl+U", 0)
 	d.chord(key.ModCtrl, "F")
-	at("Ctrl+F", 5)
+	at("Ctrl+F", 6)
 	d.chord(key.ModCtrl, "B")
 	at("Ctrl+B", 0)
 
@@ -865,7 +857,7 @@ func TestCoverSize(t *testing.T) {
 			t.Errorf("%s: level %d with %d columns, want %d with %d", what, g.level, g.cols, level, cols)
 		}
 	}
-	want("start", 0, 5)
+	want("start", 0, 6)
 	d.press("+", "+", "+")
 	want("+", 3, 3)
 	d.shot("library-large")
@@ -891,18 +883,18 @@ func TestCoverSize(t *testing.T) {
 	for range 12 {
 		d.press("-")
 	}
-	want("smallest", settings.MinCoverSize, 8)
+	want("smallest", settings.MinCoverSize, 9)
 	d.shot("library-small")
 	for range 12 {
 		d.press("+")
 	}
-	want("largest", settings.MaxCoverSize, 2)
+	want("largest", settings.MaxCoverSize-1, 2) // The next one would look the same.
 	pos := g.list.Position
 	if row := g.selected / g.cols; g.selected != 29 || row < pos.First || row >= pos.First+pos.Count {
 		t.Errorf("selected %d, showing %v", g.selected, pos)
 	}
 	d.chord(key.ModCtrl, "0")
-	want("Ctrl+0", 0, 5)
+	want("Ctrl+0", 0, 6)
 	d.press("+")
 
 	// It is remembered, and clicks still reach the covers.

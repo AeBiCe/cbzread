@@ -16,7 +16,6 @@ import (
 	"gioui.org/widget/material"
 
 	"cbzread/internal/keys"
-	"cbzread/internal/settings"
 )
 
 // menuItem is a line of a menu. Without do, it is the title of those below it.
@@ -32,6 +31,7 @@ type menuItem struct {
 type menu struct {
 	items  func() []menuItem // as they are now
 	x      int               // where it starts, or -1 for the right edge
+	y      int               // where it starts; 0 means below the header
 	clicks []*gesture.Click
 	list   widget.List
 	sel    int
@@ -116,13 +116,16 @@ func (a *App) layoutMenu(gtx layout.Context) {
 	for len(m.clicks) < len(items) {
 		m.clicks = append(m.clicks, new(gesture.Click))
 	}
-	line, pad, top := textDp(gtx, 30), gtx.Dp(6), headerHeight(gtx)+gtx.Dp(8)
+	line, pad, top := textDp(gtx, 32), gtx.Dp(6), headerHeight(gtx)+gtx.Dp(8)
+	if m.y > 0 {
+		top = m.y
+	}
 	w := min(textDp(gtx, 290), view.X)
 	h := min(len(items)*line+2*pad, view.Y-top-pad)
 	if h <= 2*pad {
 		return
 	}
-	x := min(m.x, view.X-w)
+	x := min(m.x, view.X-w-gtx.Dp(12))
 	if m.x < 0 {
 		x = max(view.X-w-gtx.Dp(12), 0)
 	}
@@ -209,10 +212,7 @@ func (a *App) mainMenu() []menuItem {
 		add(a.lib.Keep, "Add this folder to the library", "", a.keepShown)
 		if len(a.library) > 1 {
 			all = append(all, menuItem{label: "Order of the series"})
-			for i, label := range sortNames {
-				by := settings.Sorts[i]
-				all = append(all, menuItem{label: label, active: a.sortBy() == by, do: func() { a.setSort(by) }})
-			}
+			all = append(all, a.orderMenu()...)
 			all = append(all, menuItem{label: "Only unread", active: a.unreadOnly(), do: func() { a.setUnreadOnly(!a.unreadOnly()) }})
 		}
 	case viewServer:

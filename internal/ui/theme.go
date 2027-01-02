@@ -10,7 +10,9 @@ import (
 	"gioui.org/font"
 	"gioui.org/font/opentype"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
@@ -52,10 +54,80 @@ const (
 	mainHeight    = unit.Dp(40) // of the main button of a page
 	iconSize      = unit.Dp(18)
 	barPad        = unit.Dp(10) // above and below the buttons of a header
+	barSide       = unit.Dp(20) // next to them; what they show starts at the margin
+	coverRadius   = unit.Dp(4)
 )
 
 // headerHeight is how high the bar at the top of a page is.
 func headerHeight(gtx layout.Context) int { return 2*gtx.Dp(barPad) + textDp(gtx, controlHeight) }
+
+// pageMargin is the room on both sides of what a page shows. Everything starts there.
+func pageMargin(gtx layout.Context) int {
+	if gtx.Constraints.Max.X < gtx.Dp(620) {
+		return gtx.Dp(16)
+	}
+	return gtx.Dp(32)
+}
+
+// barSides is the room next to the buttons of a header.
+func barSides(gtx layout.Context) unit.Dp {
+	if gtx.Constraints.Max.X < gtx.Dp(620) {
+		return 4
+	}
+	return barSide
+}
+
+// barLine divides a header from the page.
+func barLine(gtx layout.Context, height int) {
+	fillRect(gtx, image.Rect(0, height-max(gtx.Dp(1), 1), gtx.Constraints.Max.X, height), colLine)
+}
+
+// isLight reports whether the page is light, with dark text.
+func isLight() bool { return contrast(colBg, rgb(0)) > contrast(colBg, rgb(0xffffff)) }
+
+// ring draws a line around r, for what the user points at or has selected.
+func ring(gtx layout.Context, r image.Rectangle, radius, gap unit.Dp, c color.NRGBA) {
+	width := gtx.Dp(2)
+	out := gtx.Dp(gap) + width/2
+	shape := corners(gtx, r.Inset(-out), radius+gap+1)
+	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(width)}.Op())
+}
+
+// coverEdge is a faint line inside a cover, so that it stands out from a page of
+// the same color.
+func coverEdge(gtx layout.Context, r image.Rectangle) {
+	c := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}
+	if isLight() {
+		c = color.NRGBA{A: 0x1f}
+	}
+	outline(gtx, r, coverRadius, c)
+}
+
+// heading is the title of a part of a page.
+func heading(th *material.Theme, s string) material.LabelStyle {
+	l := material.Label(th, 14, s)
+	l.Color, l.Font.Weight, l.MaxLines = colTitle, font.SemiBold, 1
+	return l
+}
+
+// keycap shows a key. Without one, it takes no room.
+func keycap(gtx layout.Context, th *material.Theme, name string) layout.Dimensions {
+	if name == "" {
+		return layout.Dimensions{}
+	}
+	l := material.Label(th, 11, name)
+	l.MaxLines, l.Font.Weight = 1, font.Medium
+	gtx.Constraints.Min = image.Point{}
+	macro := op.Record(gtx.Ops)
+	dims := l.Layout(gtx)
+	call := macro.Stop()
+	h := textDp(gtx, 20)
+	size := image.Pt(max(dims.Size.X+gtx.Dp(10), h), h)
+	fillShape(gtx, corners(gtx, image.Rectangle{Max: size}, 4).Op(gtx.Ops), colChosen)
+	defer op.Offset(size.Sub(dims.Size).Div(2)).Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
+	return layout.Dimensions{Size: size}
+}
 
 // floating draws the background of something that lies above the page, such as a
 // menu: a soft shadow, a thin edge and the surface. It returns the surface's shape.
@@ -64,7 +136,7 @@ func floating(gtx layout.Context, r image.Rectangle, radius unit.Dp) clip.RRect 
 	// the one on top of it.
 	const layers = 12
 	strength := uint8(10)
-	if contrast(colBg, rgb(0)) > contrast(colBg, rgb(0xffffff)) {
+	if isLight() {
 		strength = 4 // On a light page, a shadow needs much less.
 	}
 	for i := unit.Dp(layers); i > 0; i-- {

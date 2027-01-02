@@ -38,7 +38,7 @@ var (
 var (
 	colBg, colPanel, colHover, colTitle, colText, colDim color.NRGBA
 	colAccent, colAccentHover, colOnAccent, colSelection color.NRGBA
-	colRaised, colLine, colChosen, colPage               color.NRGBA
+	colRaised, colLine, colChosen, colPage, colRing      color.NRGBA
 )
 
 func (c colors) use(th *material.Theme) {
@@ -46,6 +46,7 @@ func (c colors) use(th *material.Theme) {
 	colAccent, colAccentHover, colOnAccent, colSelection = c.accent, c.accentHover, c.onAccent, c.accent
 	colSelection.A = 0x60
 	colRaised, colLine, colChosen, colPage = c.raised, c.line, c.chosen, c.page
+	colRing = mix(c.bg, c.dim, 0.7)
 	th.Palette = material.Palette{Bg: c.bg, Fg: c.text, ContrastBg: c.accent, ContrastFg: c.onAccent}
 }
 

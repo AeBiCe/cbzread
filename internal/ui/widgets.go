@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"math"
@@ -28,9 +29,8 @@ import (
 )
 
 const (
-	thumbW = unit.Dp(160)
-	gap    = unit.Dp(12) // on both sides of a thumbnail
-	cellW  = thumbW + 2*gap
+	thumbW = unit.Dp(150) // at least; they fill the row
+	gap    = unit.Dp(10)  // on both sides of a thumbnail
 )
 
 // thumbBox is the room for the image in a grid cell.
@@ -63,6 +63,9 @@ type button struct {
 	more    bool        // opens a menu
 	plain   bool        // has no background; for what matters less
 	accent  bool        // has the accent color, but only in its text
+	fill    bool        // is as high as it is told to be
+	quiet   bool        // has no outline, and is dim; for a choice above a list
+	named   bool        // has both an icon and the label
 	tab     bool        // one of several places, with a line below the current one
 	action  keys.Action // what it does, if there is a key for that as well
 	click   gesture.Click
@@ -80,6 +83,8 @@ func (b *button) style() (unit.Sp, font.Weight, unit.Dp) {
 	switch {
 	case b.plain:
 		return 13, font.Medium, 6
+	case b.quiet:
+		return 13, font.Medium, 10
 	case b.primary:
 		return 14, font.SemiBold, 20
 	case b.accent || b.tab:
@@ -90,12 +95,17 @@ func (b *button) style() (unit.Sp, font.Weight, unit.Dp) {
 
 func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
 	b.clicked, b.seen = clicks(gtx, &b.click), gtx.Now
+	least := gtx.Constraints.Min.Y
 	gtx.Constraints.Min = image.Point{}
 	hovered := b.click.Hovered()
 	size := image.Pt(min(b.width(gtx, th), gtx.Constraints.Max.X), textDp(gtx, controlHeight))
 	switch {
+	case b.fill:
+		size.Y = max(size.Y, least)
 	case b.plain:
 		size.Y = textDp(gtx, 24)
+	case b.quiet:
+		size.Y = textDp(gtx, 32)
 	case b.primary && !b.small:
 		size.Y = textDp(gtx, mainHeight)
 	}
@@ -123,7 +133,7 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		c = colOnAccent
 	case b.accent || b.plain:
 		c = colAccent
-	case b.icon == nil:
+	case b.icon == nil && !b.quiet:
 		outline(gtx, area, 6, colChosen)
 	case !hovered && !b.active:
 		c = colDim
@@ -132,12 +142,17 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	defer shape.Push(gtx.Ops).Pop()
 	pointer.CursorPointer.Add(gtx.Ops)
 	b.click.Add(gtx.Ops)
-	if b.icon != nil {
-		b.icon(gtx, center(image.Pt(gtx.Dp(iconSize), gtx.Dp(iconSize)), area), c)
-		return layout.Dimensions{Size: size}
-	}
 	text, weight, side := b.style()
 	room, x := size.X-2*gtx.Dp(side), gtx.Dp(side)
+	if b.icon != nil {
+		square := image.Rect(0, 0, size.Y, size.Y)
+		b.icon(gtx, center(image.Pt(textDp(gtx, iconSize), textDp(gtx, iconSize)), square), c)
+		if !b.named {
+			return layout.Dimensions{Size: size}
+		}
+		x = size.Y - gtx.Dp(4)
+		room = size.X - x - gtx.Dp(12)
+	}
 	if b.more {
 		room -= gtx.Dp(moreWidth)
 		d, at := float32(gtx.Dp(4)), layout.FPt(image.Pt(size.X-x, size.Y/2))
@@ -165,10 +180,14 @@ func outline(gtx layout.Context, r image.Rectangle, radius unit.Dp, c color.NRGB
 
 // width is how wide the button is, without drawing it.
 func (b *button) width(gtx layout.Context, th *material.Theme) int {
-	if b.icon != nil {
-		return textDp(gtx, controlHeight)
-	}
 	text, weight, side := b.style()
+	if b.icon != nil {
+		w := textDp(gtx, controlHeight)
+		if b.named { // A long name is cut off.
+			w = min(w+labelWidth(gtx, th, text, b.label, weight)+gtx.Dp(8), textDp(gtx, 240))
+		}
+		return w
+	}
 	w := labelWidth(gtx, th, text, b.label, weight) + 2*gtx.Dp(side)
 	if b.more {
 		w += gtx.Dp(moreWidth)
@@ -242,11 +261,12 @@ func (a *App) header(gtx layout.Context, title, status string, left, right []*bu
 // headerWith can have the title in the middle of the header, or as close to that as
 // the buttons allow.
 func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, left, right []*button) layout.Dimensions {
-	return layout.Inset{Top: barPad, Bottom: barPad, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	side := barSides(gtx)
+	return layout.Inset{Top: barPad, Bottom: barPad, Left: side, Right: side}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		room := min(labelWidth(gtx, a.th, 18, title), gtx.Dp(160)) + gtx.Dp(20)
 		status, left, right := a.makeRoom(gtx, room, status, left, right)
 		var row []layout.FlexChild
-		width, x := gtx.Constraints.Max.X, gtx.Dp(12)
+		width, x := gtx.Constraints.Max.X, 0
 		for _, b := range left {
 			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -259,11 +279,14 @@ func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, 
 		row = append(row,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				l := material.Label(a.th, 18, title)
-				l.MaxLines, l.Font.Weight = 1, font.Bold
-				before, after := gtx.Dp(4), gtx.Dp(12)
+				l.MaxLines, l.Font.Weight, l.Color = 1, font.SemiBold, colTitle
+				before, after := gtx.Dp(12), gtx.Dp(12)
+				if len(left) > 0 {
+					before = gtx.Dp(4)
+				}
 				if free := gtx.Constraints.Max.X; middle {
-					w := labelWidth(gtx, a.th, 18, title, font.Bold)
-					before = max(min((width-w)/2-(x-gtx.Dp(12)), free-w-after), before)
+					w := labelWidth(gtx, a.th, 18, title, font.SemiBold)
+					before = max(min((width-w)/2-x, free-w-after), before)
 				}
 				defer op.Offset(image.Pt(before, 0)).Push(gtx.Ops).Pop()
 				room := gtx
@@ -293,7 +316,9 @@ func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, 
 func (a *App) withHeader(gtx layout.Context, title, status string, left, right []*button, body func(gtx layout.Context)) {
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.header(gtx, title, status, left, append(slices.Clone(right), &a.menu))
+			dims := a.header(gtx, title, status, left, append(slices.Clone(right), &a.menu))
+			barLine(gtx, dims.Size.Y)
+			return dims
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			body(gtx)
@@ -320,31 +345,72 @@ func (a *App) thumbnail(gtx layout.Context, img *pix.Image, err error, caption, 
 	area := image.Rectangle{Max: box}.Add(image.Pt(left, gtx.Dp(8)))
 	shown := area
 	if img != nil {
-		shown = center(pix.Fit(img.Size, box), area)
-		drawImage(gtx, img, shown)
+		shown = drawCover(gtx, img, area)
 	} else {
-		fillRect(gtx, area, colPanel)
+		fillShape(gtx, corners(gtx, area, coverRadius).Op(gtx.Ops), colPanel)
 		if err != nil {
-			a.textIn(gtx, area, "Cannot show this image", 13, colDim, 3)
+			a.textIn(gtx, area.Inset(gtx.Dp(8)), "Cannot show this image", 13, colDim, 3)
 		}
 	}
-	below := image.Rect(area.Min.X, area.Max.Y+gtx.Dp(4), area.Max.X, gtx.Constraints.Max.Y)
-	h := a.textIn(gtx, below, caption, 13, colText, 2)
-	below.Min.Y += h
-	a.textIn(gtx, below, sub, 12, colDim, 1)
+	below := image.Rect(area.Min.X, area.Max.Y+gtx.Dp(10), area.Max.X, gtx.Constraints.Max.Y)
+	within(gtx, below, func(gtx layout.Context) { a.captions(gtx, caption, sub, 2) })
 	return shown
 }
 
-// drawPart shows on a cover how much has been read, from 0 to 1.
-func drawPart(gtx layout.Context, cover image.Rectangle, part float32) {
-	if part <= 0 {
-		return
+// captions has a name, and something less important below it.
+func (a *App) captions(gtx layout.Context, name, sub string, lines int) layout.Dimensions {
+	gtx.Constraints.Min = image.Point{}
+	var rows []layout.FlexChild
+	if name != "" {
+		l := material.Label(a.th, 13, name)
+		l.MaxLines, l.Font.Weight = lines, font.Medium
+		rows = append(rows, layout.Rigid(l.Layout))
 	}
-	cover.Min.Y = cover.Max.Y - gtx.Dp(5)
-	fillRect(gtx, cover, color.NRGBA{A: 0xb0})
-	cover.Min.Y += gtx.Dp(1)
-	cover.Max.X = cover.Min.X + max(int(min(part, 1)*float32(cover.Dx())), gtx.Dp(4))
-	fillRect(gtx, cover, colAccent)
+	if sub != "" {
+		l := material.Label(a.th, 12, sub)
+		l.MaxLines, l.Color = 1, colDim
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 2}.Layout(gtx, l.Layout)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+// onCover is behind what is drawn on top of a cover, whatever its colors.
+var onCover = color.NRGBA{R: 0x0e, G: 0x0e, B: 0x10, A: 0xd8}
+
+// drawPart shows on a cover how much has been read, from 0 to 1: a bar for what was
+// started, and a tick for what is finished.
+func drawPart(gtx layout.Context, cover image.Rectangle, part float32) {
+	switch {
+	case part <= 0:
+	case part >= 1:
+		size, at := gtx.Dp(22), cover.Min.X+cover.Dx()-gtx.Dp(6)
+		r := image.Rect(at-size, cover.Min.Y+gtx.Dp(6), at, cover.Min.Y+gtx.Dp(6)+size)
+		fillShape(gtx, corners(gtx, r, 11).Op(gtx.Ops), onCover)
+		iconCheck(gtx, center(image.Pt(gtx.Dp(14), gtx.Dp(14)), r), rgb(0xfafafa))
+	default:
+		side, h := gtx.Dp(8), gtx.Dp(4)
+		r := image.Rect(cover.Min.X+side, cover.Max.Y-side-h, cover.Max.X-side, cover.Max.Y-side)
+		fillShape(gtx, corners(gtx, r.Inset(-gtx.Dp(2)), 4).Op(gtx.Ops), onCover)
+		drawBar(gtx, r, part, rgb(0x52525b), onCoverAccent())
+	}
+}
+
+// drawBar draws how far something is, from 0 to 1.
+func drawBar(gtx layout.Context, r image.Rectangle, part float32, track, c color.NRGBA) {
+	radius := unit.Dp(float32(r.Dy()) / 2 / gtx.Metric.PxPerDp)
+	fillShape(gtx, corners(gtx, r, radius).Op(gtx.Ops), track)
+	r.Max.X = r.Min.X + max(int(min(part, 1)*float32(r.Dx())), r.Dy())
+	fillShape(gtx, corners(gtx, r, radius).Op(gtx.Ops), c)
+}
+
+// onCoverAccent is the accent on that dark background.
+func onCoverAccent() color.NRGBA {
+	if isLight() {
+		return rgb(0xf59e0b)
+	}
+	return colAccent
 }
 
 // textIn draws centered text at the top of r and returns its height.
@@ -405,11 +471,15 @@ type grid struct {
 	edge     int     // -1 or 1 if the user moved past the first or last row in this frame
 	always   bool    // show the selection also if the keyboard is not used
 	noFocus  bool    // the keyboard is elsewhere, so do not show the selection
-	tiles    bool    // cells have only text and are low
+	tiles    bool    // cells are low: only text, or a small cover next to it
+	low      unit.Dp // the height of tiles; 0 means the default
+	margin   unit.Dp // on both sides; 0 means that of the page
 	height   unit.Dp // of a cell; 0 means that it depends on the above
 
 	// level is the size of the thumbnails, in steps from the normal size.
 	level int
+	inner int     // the width of the last frame that cells could have
+	px    float32 // the scale of the last frame
 	// sections divide the cells, if there are any. Together they have all cells.
 	sections []section
 	// tools draws on a title that ends at x. It may be nil.
@@ -507,6 +577,24 @@ func (g *grid) zoom(level int) {
 	g.level = min(max(level, settings.MinCoverSize), settings.MaxCoverSize)
 }
 
+// step makes the thumbnails larger, or smaller if by is -1. As they fill the row,
+// it skips the sizes that have as many columns as now.
+func (g *grid) step(by int) {
+	now := g.level
+	for level := now + by; level >= settings.MinCoverSize && level <= settings.MaxCoverSize; level += by {
+		if g.inner == 0 || g.colsAt(level) != g.colsAt(now) {
+			g.level = level
+			return
+		}
+	}
+}
+
+// colsAt returns how many columns there are at a level.
+func (g *grid) colsAt(level int) int {
+	cell := (float64(thumbW)*math.Pow(zoomStep, float64(level)) + float64(2*gap)) * float64(g.px)
+	return max(int(float64(g.inner)/cell), 1)
+}
+
 // zoomInput handles Ctrl with the mouse wheel. To get at that, it has to take
 // all other scrolling too, and pass it on to the list. zoomArea must follow
 // after the grid is drawn.
@@ -532,7 +620,7 @@ func (g *grid) zoomInput(gtx layout.Context) {
 		// Touchpads send many small movements, so collect them.
 		g.wheel += e.Scroll.Y
 		if limit := float32(40); g.wheel >= limit || g.wheel <= -limit {
-			g.zoom(g.level - sign(g.wheel))
+			g.step(-sign(g.wheel))
 			g.wheel = 0
 		}
 	}
@@ -545,16 +633,23 @@ func (g *grid) zoomArea(gtx layout.Context) {
 }
 
 // columns returns the width of a cell, how many fit next to each other, and
-// where the first one starts.
+// where the first one starts. The thumbnails go from margin to margin.
 func (g *grid) columns(gtx layout.Context) (cell, cols, left int) {
 	view := gtx.Constraints.Max.X
-	thumb := float64(thumbW) * math.Pow(zoomStep, float64(g.level))
-	cell = max(min(gtx.Dp(unit.Dp(thumb)+2*gap), view), 1)
 	if g.width > 0 {
 		cell = max(min(gtx.Dp(g.width), view), 1)
+		cols = max(view/cell, 1)
+		return cell, cols, (view - cols*cell) / 2
 	}
-	cols = max(view/cell, 1)
-	return cell, cols, (view - cols*cell) / 2
+	margin := pageMargin(gtx)
+	if g.margin > 0 {
+		margin = gtx.Dp(g.margin)
+	}
+	left = margin - gtx.Dp(gap)
+	g.inner, g.px = max(view-2*left, 1), gtx.Metric.PxPerDp
+	cols = g.colsAt(g.level)
+	cell = max(g.inner/cols, 1)
+	return cell, cols, left + (g.inner-cols*cell)/2
 }
 
 // keepPlace corrects the scroll position after the cells changed size.
@@ -579,15 +674,16 @@ func (g *grid) keepPlace(n, cols int, size image.Point) {
 }
 
 // layout draws n cells and returns the cell the user opened, or -1. It uses the
-// keyboard only if in is not nil.
-func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInput, cell func(gtx layout.Context, i int)) int {
+// keyboard only if in is not nil. cell returns what to draw a line around if it is
+// selected, such as the cover, or nothing for all of the cell.
+func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInput, cell func(gtx layout.Context, i int) image.Rectangle) int {
 	g.list.Axis, g.edge = layout.Vertical, 0
 	for len(g.clicks) < n {
 		g.clicks = append(g.clicks, new(gesture.Click))
 	}
 	caption := g.caption
 	if caption == 0 {
-		caption = 64
+		caption = 75 // A gap, two lines for the name, one below that, and a gap.
 	}
 	view := gtx.Constraints.Max
 	width, cols, left := g.columns(gtx)
@@ -596,7 +692,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 	cgtx.Constraints.Max.X = size.X
 	size.Y += thumbBox(cgtx).Y
 	if g.tiles {
-		size.Y = textDp(gtx, 100)
+		size.Y = textDp(gtx, cmp.Or(g.low, 100))
 	}
 	if g.height > 0 {
 		size.Y = textDp(gtx, g.height)
@@ -699,8 +795,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 	list.AnchorStrategy = material.Overlay // Else it would cut off the last column.
 	list.Layout(gtx, len(g.rows), func(gtx layout.Context, row int) layout.Dimensions {
 		if title := g.rows[row].title; title != "" {
-			l := material.Label(th, 15, title)
-			l.MaxLines, l.Font.Weight = 1, font.Bold
+			l := heading(th, title)
 			lgtx := gtx
 			x := left + gtx.Dp(gap)
 			room := view.X - 2*x
@@ -734,17 +829,24 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 			at := op.Offset(image.Pt(left+col*size.X, 0)).Push(gtx.Ops)
 			shape := corners(gtx, image.Rectangle{Max: size}, 8)
 			area := shape.Push(gtx.Ops)
-			if g.clicks[i].Hovered() {
+			hovered := g.clicks[i].Hovered()
+			if hovered && g.height > 0 {
 				paint.Fill(gtx.Ops, colHover)
 			}
 			pointer.CursorPointer.Add(gtx.Ops)
 			g.clicks[i].Add(gtx.Ops)
 			cgtx := gtx
 			cgtx.Constraints = layout.Exact(size)
-			cell(cgtx, i)
-			if i == g.selected && !g.noFocus && (byKeys || g.always) {
+			around := cell(cgtx, i)
+			selected := i == g.selected && !g.noFocus && (byKeys || g.always)
+			switch {
+			case selected && around.Empty():
 				// Half of the line is outside the area.
 				paint.FillShape(gtx.Ops, colAccent, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(4))}.Op())
+			case selected:
+				ring(gtx, around, coverRadius, 3, colAccent)
+			case hovered && !around.Empty():
+				ring(gtx, around, coverRadius, 0, colRing)
 			}
 			area.Pop()
 			at.Pop()

@@ -115,6 +115,13 @@ func (a *App) readingMode() mode {
 }
 func (a *App) pageFit() fit { return fit(max(slices.Index(settings.Fits, a.prefs.Fit), 0)) }
 
+// stepCovers makes the covers larger, or smaller if by is -1.
+func (a *App) stepCovers(by int) {
+	a.covers.zoom(*a.prefs.CoverSize)
+	a.covers.step(by)
+	a.setCoverSize(a.covers.level)
+}
+
 func (a *App) setCoverSize(size int) {
 	size = min(max(size, settings.MinCoverSize), settings.MaxCoverSize)
 	if size != *a.prefs.CoverSize {

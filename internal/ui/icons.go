@@ -51,16 +51,18 @@ var (
 	iconNext     = strokes([]float32{7, 4.5, 12.5, 10, 7, 15.5}, []float32{15, 4.5, 15, 15.5})
 	iconFull     = strokes([]float32{3.5, 7.5, 3.5, 3.5, 7.5, 3.5}, []float32{12.5, 3.5, 16.5, 3.5, 16.5, 7.5}, []float32{16.5, 12.5, 16.5, 16.5, 12.5, 16.5}, []float32{7.5, 16.5, 3.5, 16.5, 3.5, 12.5})
 	iconFolder   = strokes([]float32{3, 4.5, 7.5, 4.5, 9.5, 6.5, 17.5, 6.5, 17.5, 15.5, 2.5, 15.5, 2.5, 4.5, 3, 4.5})
-	iconRefresh  = strokes(mostOfCircle(), []float32{16, 3, 16, 6.5, 12.5, 6.5})
+	iconCheck    = strokes([]float32{4.5, 10.5, 8.5, 14.5, 15.5, 6})
+	iconSearch   = strokes(circle(9, 9, 5.5, 2), []float32{13, 13, 17, 17})
+	iconRefresh  = strokes(circle(10, 10, 6, 1.76), []float32{16, 3, 16, 6.5, 12.5, 6.5})
 )
 
-// mostOfCircle goes clockwise from the right to the top right.
-func mostOfCircle() []float32 {
-	const to, n = 1.76 * math.Pi, 40
+// circle goes clockwise from the right, for so many times pi.
+func circle(x, y, radius float32, part float64) []float32 {
+	const n = 40
 	var l []float32
 	for i := range n + 1 {
-		sin, cos := math.Sincos(to * float64(i) / n)
-		l = append(l, float32(10+6*cos), float32(10+6*sin))
+		sin, cos := math.Sincos(part * math.Pi * float64(i) / n)
+		l = append(l, x+radius*float32(cos), y+radius*float32(sin))
 	}
 	return l
 }

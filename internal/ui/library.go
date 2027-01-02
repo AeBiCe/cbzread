@@ -14,7 +14,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
@@ -232,6 +231,7 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 		status = "Searching… " + status
 	}
 
+	window := gtx.Constraints.Max
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return a.libraryHeader(gtx, a.tabs, status, true, typing, root != "")
@@ -256,35 +256,41 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 				}
 				return dims
 			}
+			h := textDp(gtx, 12) // between the header and the covers
 			if a.search.Text() == "" {
-				if h := a.layoutResume(gtx, typing, &a.covers, a.localTiles()); h > 0 {
+				resume := a.layoutResume(gtx, typing, &a.covers, a.localTiles())
+				if a.resumeAll {
+					return size
+				}
+				if a.covers.sections == nil { // Those have titles of their own.
 					title := "All series"
 					if a.unreadOnly() {
 						title = "Unread series"
 					}
-					if a.covers.sections == nil { // Those have titles of their own.
-						h = a.gridTitle(gtx, &a.covers, h, title)
+					if resume == 0 {
+						resume = textDp(gtx, 8)
 					}
-					if a.resumeAll {
-						return size
-					}
-					defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
-					gtx.Constraints = layout.Exact(gtx.Constraints.Max.Sub(image.Pt(0, h)))
-					if a.view != viewLibrary {
-						return size
-					}
+					a.layoutOrder(gtx, resume, window.Y-gtx.Constraints.Max.Y)
+					h = a.gridTitle(gtx, resume, title)
+				} else {
+					h += resume
+				}
+				if a.view != viewLibrary {
+					return size
 				}
 			} else {
 				a.upper = false
 			}
+			defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
+			gtx.Constraints = layout.Exact(image.Pt(size.Size.X, max(size.Size.Y-h, 0)))
 			lower := !typing && !a.upper
 			a.covers.noFocus = a.upper
 			a.covers.tools = a.layoutFolderTools
 			a.zoomCovers(gtx, &a.covers, typing)
-			clicked := a.covers.layout(gtx, a.th, len(a.shown), a.inputIf(lower), func(gtx layout.Context, i int) {
+			clicked := a.covers.layout(gtx, a.th, len(a.shown), a.inputIf(lower), func(gtx layout.Context, i int) image.Rectangle {
 				s := a.library[a.shown[i]]
 				part, sub := a.seriesPart(s)
-				a.comicThumb(gtx, s.Cover(), s.Name, sub, part)
+				return a.comicThumb(gtx, s.Cover(), s.Name, sub, part)
 			})
 			a.covers.zoomArea(gtx)
 			if a.covers.edge < 0 && a.resume.cols > 0 {
@@ -304,6 +310,48 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 	)
 }
 
+// layoutOrder has the choices of what the library shows, level with the title of the
+// grid. y is where that is, and top where the page starts in the window. They are in
+// the menu too, for the keyboard.
+func (a *App) layoutOrder(gtx layout.Context, y, top int) {
+	a.onlyUnread.label, a.onlyUnread.active = "Only unread", a.unreadOnly()
+	a.order.label = sortNames[max(slices.Index(settings.Sorts, a.sortBy()), 0)]
+	buttons := []*button{&a.onlyUnread, &a.order}
+	x := gtx.Constraints.Max.X - pageMargin(gtx) + gtx.Dp(10) // Their text ends at the margin.
+	for _, b := range buttons {
+		x -= b.width(gtx, a.th)
+	}
+	if x < gtx.Constraints.Max.X/3 {
+		return
+	}
+	gtx.Constraints.Min = image.Point{}
+	y += gtx.Dp(6)
+	for _, b := range buttons {
+		at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		size := b.layout(gtx, a.th).Size
+		at.Pop()
+		if b == &a.order && b.clicked {
+			a.openMenu(x, a.orderMenu)
+			a.popup.y = top + y + size.Y + gtx.Dp(4)
+		}
+		x += size.X
+	}
+	if a.onlyUnread.clicked {
+		a.post(func() { a.setUnreadOnly(!a.unreadOnly()) }) // Not while it is being drawn.
+	}
+	a.onlyUnread.clicked, a.order.clicked = false, false
+}
+
+// orderMenu has the orders that the library can have.
+func (a *App) orderMenu() []menuItem {
+	var all []menuItem
+	for i, label := range sortNames {
+		by := settings.Sorts[i]
+		all = append(all, menuItem{label: label, active: a.sortBy() == by, do: func() { a.setSort(by) }})
+	}
+	return all
+}
+
 // zoomCovers changes the size of the covers, and remembers it.
 func (a *App) zoomCovers(gtx layout.Context, g *grid, typing bool) {
 	g.zoom(*a.prefs.CoverSize)
@@ -316,65 +364,94 @@ func (a *App) zoomCovers(gtx layout.Context, g *grid, typing bool) {
 		case keys.CoversNormal:
 			g.zoom(0)
 		case keys.CoversLess:
-			g.zoom(g.level - 1)
+			g.step(-1)
 		default:
-			g.zoom(g.level + 1)
+			g.step(1)
 		}
 	}
 	g.zoomInput(gtx)
 	a.setCoverSize(g.level)
 }
 
-// libraryHeader has the search bar in the middle, if there is one, and the
-// status on the right. In a narrow window the search bar is below the rest. The pin
-// button is there if this can be pinned.
+// libraryHeader has the tabs on the left, and on the right the status, the search bar
+// if there is one, and the buttons. In a narrow window the search bar is below the
+// rest. The pin button is there if this can be pinned.
 func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status string, search, typing, pin bool) layout.Dimensions {
-	return layout.Inset{Top: barPad, Bottom: barPad, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		width := gtx.Constraints.Max.X
-		part := func(w int, side layout.Direction, in layout.Widget) layout.FlexChild {
-			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Constraints{Max: image.Pt(w, gtx.Constraints.Max.Y)}
-				macro := op.Record(gtx.Ops)
-				dims := in(gtx)
-				call := macro.Stop()
-				if side == layout.E {
-					defer op.Offset(image.Pt(w-dims.Size.X, 0)).Push(gtx.Ops).Pop()
-				}
-				call.Add(gtx.Ops)
-				return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
-			})
+	side := barSides(gtx)
+	dims := layout.Inset{Top: barPad, Bottom: barPad, Left: side, Right: side}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		width, gap := gtx.Constraints.Max.X, gtx.Dp(12)
+		gtx.Constraints.Min = image.Point{}
+		// record lays out a part in at most so much room, to be drawn later.
+		record := func(room int, w layout.Widget) (image.Point, op.CallOp) {
+			gtx := gtx
+			gtx.Constraints = layout.Constraints{Max: image.Pt(max(room, 1), gtx.Constraints.Max.Y)}
+			macro := op.Record(gtx.Ops)
+			dims := w(gtx)
+			return dims.Size, macro.Stop()
 		}
-		right := func(gtx layout.Context) layout.Dimensions { return a.libraryStatus(gtx, status, typing, pin) }
-		if width < textDp(gtx, 680) {
-			l := max(width-textDp(gtx, 230), width/2)
-			rows := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, part(l, layout.W, left), part(width-l, layout.E, right))
-			})}
-			if search {
-				rows = append(rows, layout.Rigid(layout.Spacer{Height: 10}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.searchField(gtx, typing) }))
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+		height := textDp(gtx, controlHeight)
+		draw := func(x int, size image.Point, call op.CallOp) {
+			defer op.Offset(image.Pt(x, (height-size.Y)/2)).Push(gtx.Ops).Pop()
+			call.Add(gtx.Ops)
 		}
-		bar := min(textDp(gtx, 280), width/3)
-		side := (width - bar) / 2
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			part(side-gtx.Dp(8), layout.W, left),
-			layout.Rigid(layout.Spacer{Width: 8}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X, gtx.Constraints.Max.X = bar, bar
-				if !search {
-					// Leave the same room, so that nothing jumps.
-					macro := op.Record(gtx.Ops)
-					dims := searchBar(gtx.Disabled(), a.th, &a.search, "Search", false)
-					macro.Stop()
-					return dims
-				}
+		narrow := width < textDp(gtx, 640)
+		bar := 0
+		if search && !narrow {
+			bar = min(textDp(gtx, 280), width/3) + gap
+		}
+		others := textDp(gtx, 230) // for the buttons on the right
+		if narrow {
+			others = textDp(gtx, 130)
+		}
+		leftSize, drawLeft := record(max((width-bar)/2, width-bar-others), left)
+		status, buttons := a.libraryStatus(gtx, width-bar-leftSize.X-gap, status, typing, pin)
+		rightSize, drawRight := record(width, func(gtx layout.Context) layout.Dimensions { return a.row(gtx, buttons) })
+		draw(0, leftSize, drawLeft)
+		x := width - rightSize.X
+		draw(x, rightSize, drawRight)
+		if bar > 0 {
+			x -= bar
+			size, call := record(bar-gap, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return a.searchField(gtx, typing)
-			}),
-			part(side, layout.E, right),
-		)
+			})
+			draw(x, size, call)
+		}
+		if status != "" {
+			size, call := record(width, func(gtx layout.Context) layout.Dimensions {
+				l := material.Label(a.th, 13, status)
+				l.MaxLines, l.Color = 1, colDim
+				return l.Layout(gtx)
+			})
+			draw(x-size.X-gap, size, call)
+		}
+		a.libraryButtons()
+		if search && narrow {
+			top := height + gtx.Dp(barPad)
+			defer op.Offset(image.Pt(0, top)).Push(gtx.Ops).Pop()
+			in := pageMargin(gtx) - gtx.Dp(side) // Level with the covers.
+			defer op.Offset(image.Pt(in, 0)).Push(gtx.Ops).Pop()
+			width := width - 2*in
+			gtx.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, gtx.Constraints.Max.Y)}
+			height = top + a.searchField(gtx, typing).Size.Y
+		}
+		return layout.Dimensions{Size: image.Pt(width, height)}
 	})
+	barLine(gtx, dims.Size.Y)
+	return dims
+}
+
+// row lays out buttons next to each other, at the right edge of the window.
+func (a *App) row(gtx layout.Context, buttons []*button) layout.Dimensions {
+	var row []layout.FlexChild
+	for i, b := range buttons {
+		b.end = true
+		if i > 0 {
+			row = append(row, layout.Rigid(layout.Spacer{Width: 4}.Layout))
+		}
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, a.th) }))
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx, row...)
 }
 
 // searchField is the search bar, with a button to clear it. What it does depends
@@ -387,8 +464,15 @@ func (a *App) searchField(gtx layout.Context, typing bool) layout.Dimensions {
 	if a.source >= 0 {
 		hint = "Search " + a.servers[a.source].Name + ", then Enter"
 	}
-	dims := searchBar(gtx, a.th, &a.search, hint, typing)
+	dims := searchBar(gtx, a.th, &a.search, hint, iconSearch, typing)
 	if a.search.Len() == 0 {
+		if k := firstKey(keys.Search); !typing && labelWidth(gtx, a.th, 14, hint) < dims.Size.X-gtx.Dp(80) {
+			macro := op.Record(gtx.Ops)
+			size := keycap(gtx, a.th, k).Size
+			call := macro.Stop()
+			defer op.Offset(image.Pt(dims.Size.X-size.X-gtx.Dp(8), (dims.Size.Y-size.Y)/2)).Push(gtx.Ops).Pop()
+			call.Add(gtx.Ops)
+		}
 		return dims
 	}
 	side := dims.Size.Y
@@ -397,7 +481,7 @@ func (a *App) searchField(gtx layout.Context, typing bool) layout.Dimensions {
 		a.clearSearch()
 		a.host.Invalidate()
 	}
-	area := clip.Rect(r.Inset(gtx.Dp(1))).Push(gtx.Ops)
+	area := clip.Rect(r.Inset(gtx.Dp(4))).Push(gtx.Ops)
 	paint.Fill(gtx.Ops, colPanel) // The text ends before it.
 	c := colDim
 	if a.clear.Hovered() {
@@ -410,9 +494,9 @@ func (a *App) searchField(gtx layout.Context, typing bool) layout.Dimensions {
 	return dims
 }
 
-// libraryStatus shows the status, and buttons for whatever is not about a single
-// comic. What does not fit is only in the menu.
-func (a *App) libraryStatus(gtx layout.Context, status string, typing, pin bool) layout.Dimensions {
+// libraryStatus returns as much of the status as there is room for, and the buttons
+// for whatever is not about a single comic. What does not fit is only in the menu.
+func (a *App) libraryStatus(gtx layout.Context, room int, status string, typing, pin bool) (string, []*button) {
 	pick := a.host.Choose != nil && a.view == viewLibrary
 	for !typing {
 		action, ok := a.in.next(gtx, keys.Problems, keys.Open)
@@ -425,62 +509,68 @@ func (a *App) libraryStatus(gtx layout.Context, status string, typing, pin bool)
 			a.problemsTab.clicked = true
 		}
 	}
-	problems := a.problemsTab.clicked
+	// The keys were looked at before the buttons, which forget what was clicked.
+	a.problemsKey = a.problemsTab.clicked
 	var buttons []*button
 	if len(a.problems) > 0 {
 		a.problemsTab.label = count(len(a.problems), "problem")
 		buttons = append(buttons, &a.problemsTab)
 	}
+	if pin {
+		buttons = append(buttons, &a.pin)
+	}
 	buttons = append(buttons, &a.refreshing)
 	if pick {
 		buttons = append(buttons, &a.open)
 	}
-	if pin {
-		buttons = append(buttons, &a.pin)
-	}
-	status, _, buttons = a.makeRoom(gtx, gtx.Dp(16), status, nil, append(buttons, &a.menu))
-	row := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		l := material.Label(a.th, 14, status)
-		l.MaxLines, l.Color = 1, colDim
-		return layout.Inset{Left: 8}.Layout(gtx, l.Layout)
-	})}
-	for _, b := range buttons {
-		b.end = true
-		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, a.th) })
-		}))
-	}
-	dims := layout.Flex{Alignment: layout.Middle}.Layout(gtx, row...)
+	a.open.clicked = a.open.clicked && pick
+	gtx.Constraints.Max.X = max(room, 1)
+	status, _, buttons = a.makeRoom(gtx, gtx.Dp(24), status, nil, append(buttons, &a.menu))
+	return status, buttons
+}
+
+// libraryButtons does what the buttons of the header are for, once they are drawn.
+func (a *App) libraryButtons() {
 	switch {
-	case problems || (len(a.problems) > 0 && a.problemsTab.clicked):
-		a.problemsTab.clicked = false
+	case a.problemsKey || (len(a.problems) > 0 && a.problemsTab.clicked):
+		a.problemsTab.clicked, a.problemsKey = false, false
 		a.showProblems()
-	case pick && a.open.clicked:
+	case a.host.Choose != nil && a.view == viewLibrary && a.open.clicked:
 		a.open.clicked = false
 		a.pickFile()
 	}
-	return dims
 }
 
 // pickFile asks for a comic to open in a new window, or a folder for the library.
 func (a *App) pickFile() { a.addFolder(a.host.Choose) }
 
-func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, typing bool) layout.Dimensions {
-	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Top: 10, Bottom: 9, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		e := material.Editor(th, field, hint)
-		e.TextSize, e.HintColor = unit.Sp(14), colDim
-		e.SelectionColor = colSelection
-		return e.Layout(gtx)
-	})
-	call := macro.Stop()
-	shape := corners(gtx, image.Rectangle{Max: dims.Size}, 6)
-	fillShape(gtx, shape.Op(gtx.Ops), colPanel)
-	if typing {
-		paint.FillShape(gtx.Ops, colAccent, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
+// searchBar is a field for text. It has a sign in front, unless that is nil.
+func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, sign icon, typing bool) layout.Dimensions {
+	height := textDp(gtx, controlHeight)
+	size := image.Pt(gtx.Constraints.Max.X, height)
+	r := image.Rectangle{Max: size}
+	fillShape(gtx, corners(gtx, r, 6).Op(gtx.Ops), colPanel)
+	x := gtx.Dp(12)
+	if sign != nil {
+		s := textDp(gtx, 16)
+		sign(gtx, image.Rect(x, (height-s)/2, x+s, (height-s)/2+s), colDim)
+		x += s + gtx.Dp(8)
 	}
+	e := material.Editor(th, field, hint)
+	e.TextSize, e.HintColor, e.SelectionColor = 14, colDim, colSelection
+	egtx := gtx
+	egtx.Constraints = layout.Exact(image.Pt(max(size.X-x-gtx.Dp(12), 1), height))
+	egtx.Constraints.Min.Y = 0
+	macro := op.Record(gtx.Ops)
+	dims := e.Layout(egtx)
+	call := macro.Stop()
+	at := op.Offset(image.Pt(x, (height-dims.Size.Y)/2)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
-	return dims
+	at.Pop()
+	if typing {
+		ring(gtx, r.Inset(gtx.Dp(2)), 6, 0, colAccent)
+	}
+	return layout.Dimensions{Size: size}
 }
 
 // seriesPart is how much of a series has been read, from 0 to 1, and in words.
@@ -503,14 +593,15 @@ func (a *App) seriesPart(s comic.Series) (float32, string) {
 	return 0, count(n, "issue")
 }
 
-// comicThumb fills a grid cell with a comic's cover.
-func (a *App) comicThumb(gtx layout.Context, e comic.Entry, caption, sub string, part float32) {
+// comicThumb fills a grid cell with a comic's cover, and returns where that is.
+func (a *App) comicThumb(gtx layout.Context, e comic.Entry, caption, sub string, part float32) image.Rectangle {
 	if e.Err != nil {
-		a.thumbnail(gtx, nil, nil, caption, sub)
-		area := image.Rectangle{Max: thumbBox(gtx)}.Add(image.Pt(gtx.Dp(gap), gtx.Dp(8)))
+		area := a.thumbnail(gtx, nil, nil, caption, sub)
 		a.textIn(gtx, area.Inset(gtx.Dp(8)), comicProblem(e.Err).text, 13, colDim, 6)
-		return
+		return area
 	}
 	img, err := a.cache.Get(thumbKey(e.Path), thumbBox(gtx), coverFetch(e.Path))
-	drawPart(gtx, a.thumbnail(gtx, img, err, caption, sub), part)
+	area := a.thumbnail(gtx, img, err, caption, sub)
+	drawPart(gtx, area, part)
+	return area
 }

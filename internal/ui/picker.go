@@ -359,7 +359,7 @@ func (p *Picker) Layout(gtx layout.Context) {
 		first = append(first, row(&p.places[i].button))
 	}
 	first = append(first, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-		return searchBar(gtx, p.th, &p.filter, "Filter, or type a path", typing)
+		return searchBar(gtx, p.th, &p.filter, "Filter, or type a path", iconSearch, typing)
 	}))
 	p.open.label = "Add this folder"
 	if p.comics > 0 {
@@ -402,7 +402,10 @@ func (p *Picker) Layout(gtx layout.Context) {
 			if !typing {
 				in = &p.in
 			}
-			opened = p.grid.layout(gtx, p.th, len(p.shown), in, func(gtx layout.Context, i int) { p.item(gtx, p.all[p.shown[i]]) })
+			opened = p.grid.layout(gtx, p.th, len(p.shown), in, func(gtx layout.Context, i int) image.Rectangle {
+				p.item(gtx, p.all[p.shown[i]])
+				return image.Rectangle{}
+			})
 			return size
 		}),
 		bar(true, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

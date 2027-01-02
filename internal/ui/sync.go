@@ -159,6 +159,7 @@ func (a *App) serverTiles(s *server) []resumeTile {
 		})
 		if e.Stream != "" {
 			tiles[len(tiles)-1].sub = readStatus(reading{true, e.Page, e.Finished}, e.Pages)
+			tiles[len(tiles)-1].part = reading{true, e.Page, e.Finished}.part(e.Pages)
 		}
 	}
 	return tiles

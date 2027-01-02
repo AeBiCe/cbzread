@@ -713,14 +713,13 @@ func (a *App) layoutServer(gtx layout.Context) {
 				return a.centered(gtx, "Nothing here.")
 			}
 			g := &f.grid
+			h := textDp(gtx, 12) // between the header and the covers
 			if s.canResume() {
-				if h := a.layoutResume(gtx, typing, g, a.serverTiles(s)); h > 0 {
-					h = a.gridTitle(gtx, g, h, "All of "+f.title)
+				if resume := a.layoutResume(gtx, typing, g, a.serverTiles(s)); resume > 0 {
 					if a.resumeAll {
 						return size
 					}
-					defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
-					gtx.Constraints = layout.Exact(gtx.Constraints.Max.Sub(image.Pt(0, h)))
+					h = a.gridTitle(gtx, resume, "All of "+f.title)
 					if a.view != viewServer || len(s.folders) != 1 {
 						return size
 					}
@@ -729,11 +728,13 @@ func (a *App) layoutServer(gtx layout.Context) {
 			} else {
 				a.upper = false
 			}
+			defer op.Offset(image.Pt(0, h)).Push(gtx.Ops).Pop()
+			gtx.Constraints = layout.Exact(image.Pt(size.Size.X, max(size.Size.Y-h, 0)))
 			if f.covers {
 				a.zoomCovers(gtx, g, typing)
 			}
-			opened := g.layout(gtx, a.th, len(f.entries), a.inputIf(!typing && !a.upper), func(gtx layout.Context, i int) {
-				a.entryThumb(gtx, s, f, i)
+			opened := g.layout(gtx, a.th, len(f.entries), a.inputIf(!typing && !a.upper), func(gtx layout.Context, i int) image.Rectangle {
+				return a.entryThumb(gtx, s, f, i)
 			})
 			if f.covers {
 				g.zoomArea(gtx)
@@ -792,7 +793,7 @@ func (f *folder) count() string {
 	return count(len(f.entries), "item")
 }
 
-func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) {
+func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) image.Rectangle {
 	e := f.entries[i]
 	sub := ""
 	switch {
@@ -805,8 +806,7 @@ func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) {
 		if sub == "" {
 			sub, _, _ = strings.Cut(e.Info.Summary, "\n")
 		}
-		a.tile(gtx, e.Info.Title, sub)
-		return
+		return a.tile(gtx, e.Info.Title, sub)
 	}
 	var img *pix.Image
 	var err error
@@ -814,61 +814,50 @@ func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) {
 		img, err = a.cache.Get(pix.Key{Book: e.Thumb, Use: pix.Thumb}, thumbBox(gtx), coverFrom(s, e.Thumb))
 	}
 	if img == nil && (err != nil || e.Thumb == "") {
-		a.nameplate(gtx, e.Info.Title, sub, f.state(i).part(e.Pages))
-		return
+		return a.nameplate(gtx, e.Info.Title, sub, f.state(i).part(e.Pages))
 	}
-	drawPart(gtx, a.thumbnail(gtx, img, err, e.Info.Title, sub), f.state(i).part(e.Pages))
+	area := a.thumbnail(gtx, img, err, e.Info.Title, sub)
+	drawPart(gtx, area, f.state(i).part(e.Pages))
+	return area
 }
 
 // nameplate is a thumbnail with a title where the cover would be, for what has
 // none. Kavita's libraries, for example, usually have no cover.
-func (a *App) nameplate(gtx layout.Context, title, sub string, part float32) {
-	drawPart(gtx, a.thumbnail(gtx, nil, nil, "", sub), part)
-	box := thumbBox(gtx)
-	area := image.Rectangle{Max: box}.Add(image.Pt((gtx.Constraints.Max.X-box.X)/2, gtx.Dp(8)))
-	within(gtx, area.Inset(gtx.Dp(8)), func(gtx layout.Context) {
+func (a *App) nameplate(gtx layout.Context, title, sub string, part float32) image.Rectangle {
+	area := a.thumbnail(gtx, nil, nil, "", sub)
+	drawPart(gtx, area, part)
+	within(gtx, area.Inset(gtx.Dp(12)), func(gtx layout.Context) {
 		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := material.Label(a.th, 18, title)
-			l.Alignment, l.MaxLines, l.Font.Weight = text.Middle, 5, font.Bold
+			l := material.Label(a.th, 16, title)
+			l.Alignment, l.MaxLines, l.Font.Weight, l.Color = text.Middle, 5, font.SemiBold, colTitle
 			return l.Layout(gtx)
 		})
 	})
+	return area
 }
 
 func coverFrom(s *server, address string) pix.Fetch {
 	return func(ctx context.Context) ([]byte, error) { return s.client.Cover(ctx, address) }
 }
 
-// tile fills a grid cell with a title, for entries without a cover.
-func (a *App) tile(gtx layout.Context, title, sub string) {
-	area := image.Rectangle{Max: gtx.Constraints.Max}.Inset(gtx.Dp(gap) / 2)
+// tile fills a grid cell with a title, for entries without a cover. It returns where
+// that is.
+func (a *App) tile(gtx layout.Context, title, sub string) image.Rectangle {
+	size := gtx.Constraints.Max
+	area := image.Rect(gtx.Dp(gap), gtx.Dp(8), size.X-gtx.Dp(gap), size.Y-gtx.Dp(8))
 	if area.Empty() {
-		return
+		return area
 	}
-	fillShape(gtx, corners(gtx, area, 6).Op(gtx.Ops), colPanel)
-	inner := area.Inset(gtx.Dp(8))
+	fillShape(gtx, corners(gtx, area, coverRadius).Op(gtx.Ops), colPanel)
+	inner := area.Inset(gtx.Dp(12))
 	within(gtx, inner, func(gtx layout.Context) {
-		gtx.Constraints.Min.Y = 0
 		macro := op.Record(gtx.Ops)
-		dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := material.Label(a.th, 15, title)
-				l.Alignment, l.MaxLines, l.Font.Weight = text.Middle, 2, font.Bold
-				return l.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if sub == "" {
-					return layout.Dimensions{}
-				}
-				l := material.Label(a.th, 12, sub)
-				l.Alignment, l.MaxLines, l.Color = text.Middle, 2, colDim
-				return layout.Inset{Top: 2}.Layout(gtx, l.Layout)
-			}),
-		)
+		dims := a.captions(gtx, title, sub, 2)
 		call := macro.Stop()
 		defer op.Offset(image.Pt(0, max((inner.Dy()-dims.Size.Y)/2, 0))).Push(gtx.Ops).Pop()
 		call.Add(gtx.Ops)
 	})
+	return area
 }
 
 // layoutFolderDetail shows a series, or another list of comics, like a local
@@ -876,9 +865,9 @@ func (a *App) tile(gtx layout.Context, title, sub string) {
 func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 	next, started, read := nextUnread(len(f.entries), f.state)
 	info := f.about.Info
-	t := detailText{title: info.Title, lines: info.Details(), summary: info.Summary, status: a.folderStatus(f)}
+	t := detailText{title: info.Title, lines: info.Details(), summary: info.Summary, status: a.folderStatus(f), what: "Issues"}
 	if f.loaded && t.status == f.count() {
-		t.status = readCount(read, len(f.entries))
+		t.status = issueCount(read, len(f.entries))
 	}
 	if !f.loaded {
 		t.status, t.action = "Loading…", "Read" // Else the text would jump.
@@ -932,7 +921,7 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 			about = f.entries[0]
 		}
 		return sharper(page, a.serverCover(s, about, box)), err
-	}, len(f.entries), func(gtx layout.Context, i int) { a.entryThumb(gtx, s, f, i) })
+	}, len(f.entries), func(gtx layout.Context, i int) image.Rectangle { return a.entryThumb(gtx, s, f, i) })
 	a.more(s, f, &f.detail.grid)
 	if marking || a.markAll.clicked {
 		a.markFolder(s, f, read != len(f.entries))
@@ -1066,17 +1055,15 @@ func (a *App) tabMenu() []menuItem {
 
 func (a *App) title(gtx layout.Context, s string) layout.Dimensions {
 	l := material.Label(a.th, 18, s)
-	l.MaxLines, l.Font.Weight = 1, font.Bold
-	return layout.Inset{Left: 4, Right: 12}.Layout(gtx, l.Layout)
+	l.MaxLines, l.Font.Weight, l.Color = 1, font.SemiBold, colTitle
+	return layout.Inset{Left: 12, Right: 12}.Layout(gtx, l.Layout)
 }
 
 // backAndWay shows where the user is on a server, as far as there is room.
 func (a *App) backAndWay(gtx layout.Context, s *server) layout.Dimensions {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return a.back.layout(gtx, a.th)
-			})
+			return a.back.layout(gtx, a.th)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			var way []string
@@ -1084,7 +1071,7 @@ func (a *App) backAndWay(gtx layout.Context, s *server) layout.Dimensions {
 				way = append(way, f.title)
 			}
 			text := strings.Join(way, " › ")
-			for len(way) > 1 && labelWidth(gtx, a.th, 18, text)+gtx.Dp(20) > gtx.Constraints.Max.X {
+			for len(way) > 1 && labelWidth(gtx, a.th, 18, text, font.SemiBold)+gtx.Dp(28) > gtx.Constraints.Max.X {
 				way = way[1:]
 				text = "… › " + strings.Join(way, " › ")
 			}

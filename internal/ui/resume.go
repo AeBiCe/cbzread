@@ -8,9 +8,7 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/text"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 
 	"cbzread/internal/keys"
 	"cbzread/internal/pix"
@@ -51,6 +49,7 @@ func (a *App) toResume() []unfinished {
 // resumeTile is one of the comics to continue with.
 type resumeTile struct {
 	name, sub string
+	part      float32 // how much has been read, from 0 to 1
 	cover     func(box image.Point) *pix.Image
 	open      func()
 }
@@ -61,7 +60,7 @@ func (a *App) localTiles() []resumeTile {
 		s := a.library[u.series]
 		e := s.Issues[u.issue]
 		t := resumeTile{
-			name: s.Name, sub: readStatus(a.readState(e), e.Pages),
+			name: s.Name, sub: readStatus(a.readState(e), e.Pages), part: a.readState(e).part(e.Pages),
 			cover: func(box image.Point) *pix.Image {
 				img, _ := a.cache.Get(pix.Key{Book: e.Path, Use: pix.Small}, box, coverFetch(e.Path))
 				return img
@@ -86,8 +85,8 @@ func (a *App) localTiles() []resumeTile {
 // layoutResume shows a row of comics to continue with above the grid of covers,
 // and returns its height. That is 0 if there are none.
 func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles []resumeTile) int {
-	title := textDp(gtx, 26)
-	height := title + textDp(gtx, 100)
+	title := textDp(gtx, 44)
+	height := title + textDp(gtx, a.resume.low)
 	if len(tiles) == 0 || gtx.Constraints.Max.Y < 2*height {
 		a.upper, a.resume.cols, a.resumeAll = false, 0, false
 		return 0
@@ -96,7 +95,7 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 	// It is as wide as the covers below it.
 	_, _, left := covers.columns(gtx)
 	width := gtx.Constraints.Max.X - 2*left
-	cols := max(width/gtx.Dp(260), 1)
+	cols := max(width/textDp(gtx, 280), 1)
 	g.width = unit.Dp((float32(width/cols) - 0.5) / gtx.Metric.PxPerDp)
 	all := len(tiles)
 	if a.resumeAll = a.resumeAll && all > cols; a.resumeAll {
@@ -113,9 +112,8 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 		}
 		open = 0
 	}
-	l := material.Label(a.th, 13, "Continue reading")
-	l.Color = colDim
-	at := op.Offset(image.Pt(left+gtx.Dp(gap), gtx.Dp(4))).Push(gtx.Ops)
+	l := heading(a.th, "Continue reading")
+	at := op.Offset(image.Pt(left+gtx.Dp(gap), textDp(gtx, 20))).Push(gtx.Ops)
 	lgtx := gtx
 	lgtx.Constraints.Min = image.Point{}
 	dims := l.Layout(lgtx)
@@ -124,7 +122,7 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 		if a.resumeAll {
 			a.allTiles.label = "Show fewer"
 		}
-		next := op.Offset(image.Pt(dims.Size.X+gtx.Dp(8), -gtx.Dp(3))).Push(gtx.Ops)
+		next := op.Offset(image.Pt(dims.Size.X+gtx.Dp(8), -gtx.Dp(4))).Push(gtx.Ops)
 		a.allTiles.layout(gtx, a.th)
 		next.Pop()
 		if a.allTiles.clicked {
@@ -136,8 +134,8 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 	}
 	at.Pop()
 	within(gtx, image.Rect(left, title, left+width, height), func(gtx layout.Context) {
-		clicked := g.layout(gtx, a.th, len(tiles), a.inputIf(!typing && a.upper), func(gtx layout.Context, i int) {
-			a.drawResumeTile(gtx, tiles[i])
+		clicked := g.layout(gtx, a.th, len(tiles), a.inputIf(!typing && a.upper), func(gtx layout.Context, i int) image.Rectangle {
+			return a.drawResumeTile(gtx, tiles[i])
 		})
 		if clicked >= 0 {
 			open = clicked
@@ -156,43 +154,41 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 
 // gridTitle puts a title above the covers, below the row of comics to continue
 // with. It returns the height of both.
-func (a *App) gridTitle(gtx layout.Context, covers *grid, h int, title string) int {
-	if a.resumeAll {
-		return h
-	}
-	_, _, left := covers.columns(gtx)
-	l := material.Label(a.th, 13, title)
-	l.Color, l.MaxLines = colDim, 1
-	defer op.Offset(image.Pt(left+gtx.Dp(gap), h+gtx.Dp(8))).Push(gtx.Ops).Pop()
-	l.Layout(gtx)
-	return h + textDp(gtx, 28)
+func (a *App) gridTitle(gtx layout.Context, h int, title string) int {
+	defer op.Offset(image.Pt(pageMargin(gtx), h+textDp(gtx, 13))).Push(gtx.Ops).Pop()
+	gtx.Constraints.Min = image.Point{}
+	heading(a.th, title).Layout(gtx)
+	return h + textDp(gtx, 40)
 }
 
-// drawResumeTile shows a small cover with the text next to it.
-func (a *App) drawResumeTile(gtx layout.Context, t resumeTile) {
+// drawResumeTile shows a small cover with the text next to it. It returns where the
+// cover is.
+func (a *App) drawResumeTile(gtx layout.Context, t resumeTile) image.Rectangle {
 	size, pad := gtx.Constraints.Max, gtx.Dp(8)
 	cover := image.Rect(gtx.Dp(gap), pad, gtx.Dp(gap)+(size.Y-2*pad)*2/3, size.Y-pad)
 	if img := t.cover(cover.Size()); img != nil {
 		drawCover(gtx, img, cover)
 	} else {
-		fillRect(gtx, cover, colPanel)
+		fillShape(gtx, corners(gtx, cover, coverRadius).Op(gtx.Ops), colPanel)
 	}
-	area := image.Rect(cover.Max.X+gtx.Dp(12), pad, size.X-pad, size.Y-pad)
+	area := image.Rect(cover.Max.X+gtx.Dp(14), pad, size.X-gtx.Dp(gap), size.Y-pad)
 	if area.Empty() {
-		return
+		return cover
 	}
 	within(gtx, area, func(gtx layout.Context) {
-		layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceSides}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := material.Label(a.th, 14, t.name)
-				l.MaxLines, l.Alignment, l.Color = 3, text.Start, colText
-				return l.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := material.Label(a.th, 12, t.sub)
-				l.MaxLines, l.Color = 1, colDim
-				return layout.Inset{Top: 2}.Layout(gtx, l.Layout)
-			}),
-		)
+		bar := gtx.Dp(3)
+		macro := op.Record(gtx.Ops)
+		dims := a.captions(gtx, t.name, t.sub, 2)
+		call := macro.Stop()
+		h := dims.Size.Y
+		if t.part > 0 {
+			h += gtx.Dp(10) + bar
+		}
+		defer op.Offset(image.Pt(0, max((area.Dy()-h)/2, 0))).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
+		if t.part > 0 {
+			drawBar(gtx, image.Rect(0, h-bar, area.Dx(), h), t.part, colChosen, colAccent)
+		}
 	})
+	return cover
 }

@@ -114,7 +114,7 @@ type reader struct {
 }
 
 func newReader() reader {
-	return reader{showBar: true, zoom: 1, strip: layout.List{Axis: layout.Vertical}, pane: grid{caption: 32, always: true}}
+	return reader{showBar: true, zoom: 1, strip: layout.List{Axis: layout.Vertical}, pane: grid{caption: 44, always: true, margin: 20}}
 }
 
 func (r *reader) stop() {
@@ -159,8 +159,8 @@ func (r *reader) zoomTo(zoom float32, at f32.Point) {
 	r.zoom = zoom
 }
 
-// paneWidth fits one column of thumbnails and a scroll bar.
-const paneWidth = cellW + 20
+// paneWidth fits one column of thumbnails.
+const paneWidth = unit.Dp(152)
 
 // hideAfter is how long the mouse pointer stays on a page without moving.
 const hideAfter = 1500 * time.Millisecond
@@ -184,9 +184,9 @@ func (a *App) layoutReader(gtx layout.Context) {
 	within(gtx, image.Rect(0, 0, left, view.Y), func(gtx layout.Context) {
 		line := gtx.Dp(1)
 		fillRect(gtx, image.Rect(left-line, 0, left, view.Y), colPanel)
-		clicked := r.pane.layout(gtx, a.th, b.PageCount(), nil, func(gtx layout.Context, i int) {
+		clicked := r.pane.layout(gtx, a.th, b.PageCount(), nil, func(gtx layout.Context, i int) image.Rectangle {
 			img, err := a.cache.Get(pix.Key{Book: b.ID(), Page: i, Use: pix.Thumb}, thumbBox(gtx), b.fetch(i, thumbBox(gtx).X))
-			a.thumbnail(gtx, img, err, fmt.Sprint(i+1), "")
+			return a.thumbnail(gtx, img, err, fmt.Sprint(i+1), "")
 		})
 		if clicked >= 0 {
 			a.jumpTo(clicked)
@@ -249,7 +249,7 @@ func (a *App) layoutReading(gtx layout.Context) {
 	}
 	// The bars are on top of the page, so that it stays as it is.
 	if !r.showBar {
-		a.drawBar(gtx, image.Rect(0, view.Y-gtx.Dp(3), view.X, view.Y))
+		a.drawProgress(gtx, image.Rect(0, view.Y-gtx.Dp(3), view.X, view.Y))
 		return
 	}
 	a.layoutSlider(gtx)
@@ -312,8 +312,8 @@ func (a *App) layoutTools(gtx layout.Context) {
 	}
 }
 
-// drawBar draws the progress bar in rect.
-func (a *App) drawBar(gtx layout.Context, rect image.Rectangle) {
+// drawProgress draws the progress bar in rect.
+func (a *App) drawProgress(gtx layout.Context, rect image.Rectangle) {
 	fillRect(gtx, rect, color.NRGBA{R: 0x80, G: 0x80, B: 0x80, A: 0x60})
 	rect.Max.X = rect.Min.X + int(a.reader.at*float32(rect.Dx()))
 	fillRect(gtx, rect, colAccent)
@@ -360,7 +360,7 @@ func (a *App) layoutSlider(gtx layout.Context) {
 		}
 		a.textIn(gtx, label, fmt.Sprintf("%s / %d", page, a.book.PageCount()), 14, colText, 1)
 		t := gtx.Dp(2)
-		a.drawBar(gtx, image.Rect(x0, h/2-t, x1, h/2+t))
+		a.drawProgress(gtx, image.Rect(x0, h/2-t, x1, h/2+t))
 		x, knob := x0+int(r.at*float32(x1-x0)), gtx.Dp(7)
 		fillShape(gtx, corners(gtx, image.Rect(x-knob, h/2-knob, x+knob, h/2+knob), 7).Op(gtx.Ops), colAccent)
 		pointer.CursorPointer.Add(gtx.Ops)
