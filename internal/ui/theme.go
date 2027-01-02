@@ -37,9 +37,28 @@ var inter = sync.OnceValue(func() []font.FontFace {
 			panic(fmt.Errorf("the font Inter %s: %w", weight, err))
 		}
 		all = append(all, faces...)
+		// Dark text on a light page looks thinner than the other way around, so there
+		// each weight is replaced by the next one.
+		for _, f := range faces {
+			f.Font.Typeface = interOnLight
+			switch weight {
+			case "Regular":
+				continue
+			case "Medium":
+				f.Font.Weight = font.Normal
+			case "SemiBold":
+				f.Font.Weight = font.Medium
+				all = append(all, f)
+				f.Font.Weight = font.SemiBold
+			}
+			all = append(all, f)
+		}
 	}
 	return all
 })
+
+// interOnLight is what Inter is called for light pages.
+const interOnLight = "Inter on light"
 
 // newTheme returns what all windows of the program start with.
 func newTheme() *material.Theme {

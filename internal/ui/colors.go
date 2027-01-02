@@ -49,6 +49,9 @@ func (c colors) use(th *material.Theme) {
 	colRaised, colLine, colChosen, colPage = c.raised, c.line, c.chosen, c.page
 	colWell, colSide = c.well, c.side
 	colRing = mix(c.bg, c.dim, 0.7)
+	if th.Face = "Inter"; isLight() {
+		th.Face = interOnLight
+	}
 	th.Palette = material.Palette{Bg: c.bg, Fg: c.text, ContrastBg: c.accent, ContrastFg: c.onAccent}
 }
 

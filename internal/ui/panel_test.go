@@ -282,12 +282,15 @@ func TestKeySettings(t *testing.T) {
 func TestSchemesAreReadable(t *testing.T) {
 	for _, s := range []string{gruvbox, latte, strings.Repeat("808080 ", 16)} {
 		c := fromScheme(readScheme(t, s))
+		if on := []float64{contrast(c.dim, c.raised), contrast(c.dim, c.well), contrast(c.text, c.chosen)}; slices.Min(on) < 4 {
+			t.Errorf("%s: in the settings %.1f", s[:6], on)
+		}
 		if contrast(c.text, c.bg) < 4.5 || contrast(c.dim, c.bg) < 4.4 || contrast(c.accent, c.bg) < 2.9 || contrast(c.onAccent, c.accent) < 4.4 {
 			t.Errorf("%s: text %.1f, dim %.1f, accent %.1f, on that %.1f", s[:6], contrast(c.text, c.bg), contrast(c.dim, c.bg), contrast(c.accent, c.bg), contrast(c.onAccent, c.accent))
 		}
 	}
 	for _, c := range []colors{darkColors, lightColors} {
-		if contrast(c.dim, c.bg) < 4.5 || contrast(c.onAccent, c.accent) < 4.5 {
+		if contrast(c.dim, c.bg) < 4.5 || contrast(c.dim, c.raised) < 4.5 || contrast(c.dim, c.well) < 4.5 || contrast(c.title, c.chosen) < 7 || contrast(c.onAccent, c.accent) < 4.5 {
 			t.Error("a built-in theme has too little contrast")
 		}
 	}

@@ -707,7 +707,7 @@ func (g *grid) columns(gtx layout.Context) (cell, cols, left int) {
 	g.inner, g.px = max(view-2*left, 1), gtx.Metric.PxPerDp
 	cols = g.colsAt(g.level)
 	cell = max(g.inner/cols, 1)
-	return cell, cols, left + (g.inner-cols*cell)/2
+	return cell, cols, left
 }
 
 // keepPlace corrects the scroll position after the cells changed size.

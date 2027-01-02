@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"image/color"
 	"time"
 
 	"gioui.org/font"
@@ -57,8 +58,10 @@ func (a *App) layoutEnd(gtx layout.Context) {
 		a.leave.label = "Exit"
 	}
 	view := gtx.Constraints.Max
-	dim := colPage
-	dim.A = 0xb8
+	dim := color.NRGBA{R: 0x0e, G: 0x0e, B: 0x10, A: 0xb8}
+	if isLight() {
+		dim.A = 0x70
+	}
 	paint.Fill(gtx.Ops, dim)
 	pad := gtx.Dp(24)
 	wide := gtx.Dp(360)

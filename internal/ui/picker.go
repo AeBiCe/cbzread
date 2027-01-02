@@ -404,7 +404,8 @@ func (p *Picker) Layout(gtx layout.Context) {
 			}
 			opened = p.grid.layout(gtx, p.th, len(p.shown), in, func(gtx layout.Context, i int) image.Rectangle {
 				p.item(gtx, p.all[p.shown[i]])
-				return image.Rectangle{Max: gtx.Constraints.Max}.Inset(gtx.Dp(6))
+				side, size := gtx.Dp(14), gtx.Constraints.Max
+				return image.Rect(side, gtx.Dp(5), size.X-side, size.Y-gtx.Dp(5))
 			})
 			return size
 		}),
@@ -462,7 +463,7 @@ func (p *Picker) message(gtx layout.Context, msg string) {
 // item draws a line of the list, with a small sign for a folder or a comic.
 func (p *Picker) item(gtx layout.Context, e pickable) {
 	size := gtx.Constraints.Max
-	x, w := gtx.Dp(20), textDp(gtx, 18)
+	x, w := gtx.Dp(22), textDp(gtx, 18)
 	sign, color := iconPage, colDim
 	if e.folder {
 		sign, color = iconFolder, colAccent
