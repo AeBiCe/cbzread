@@ -20,6 +20,9 @@ buildGoModule {
     ];
   };
   vendorHash = null; # They are in vendor.
+  # They take ten times as long as the build. GitHub runs them for every change; see
+  # docs/development.md.
+  doCheck = false;
 
   # Wayland with OpenGL ES only.
   tags = [ "nox11" "novulkan" ] ++ lib.optional withBubbles "bubbles";
