@@ -297,7 +297,6 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 				part, sub := a.seriesPart(s)
 				return a.comicThumb(gtx, s.Cover(), s.Name, sub, part)
 			})
-			a.covers.zoomArea(gtx)
 			if a.covers.edge < 0 && a.resume.cols > 0 {
 				a.upper = true
 				a.host.Invalidate()

@@ -3,6 +3,8 @@ package ui
 import (
 	"math"
 	"time"
+
+	"gioui.org/layout"
 )
 
 const (
@@ -48,6 +50,23 @@ func (g *glide) step(dt float64) int {
 func (g *glide) direct(d float32) int {
 	g.part += float64(d)
 	return g.whole()
+}
+
+// wheelNotch is the least that Gio reports for one step of a mouse wheel.
+// Touchpads send smaller movements, many times a second.
+const wheelNotch = 60
+
+// wheel takes a movement as reported by Gio, and returns how many pixels to move right
+// away. A mouse wheel moves in steps, which are eased. A touchpad must follow the
+// fingers directly.
+func (g *glide) wheel(gtx layout.Context, d float32) int {
+	px := d * gtx.Metric.PxPerDp // Gio reports distances without the display's scale.
+	if d >= wheelNotch || d <= -wheelNotch {
+		g.add(px)
+		return 0
+	}
+	g.left, g.speed = 0, 0
+	return g.direct(px)
 }
 
 func (g *glide) whole() int {

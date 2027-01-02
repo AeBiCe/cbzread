@@ -753,9 +753,6 @@ func (a *App) layoutServer(gtx layout.Context) {
 			opened := g.layout(gtx, a.th, len(f.entries), a.inputIf(!typing && !a.upper), func(gtx layout.Context, i int) cellSpot {
 				return a.entryThumb(gtx, s, f, i)
 			})
-			if f.covers {
-				g.zoomArea(gtx)
-			}
 			if g.edge < 0 && a.resume.cols > 0 && s.canResume() {
 				a.upper = true
 				a.host.Invalidate()

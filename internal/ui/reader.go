@@ -979,18 +979,7 @@ func (a *App) wheel(gtx layout.Context, e pointer.Event) {
 	}
 }
 
-// wheelNotch is the least that Gio reports for one step of a mouse wheel.
-// Touchpads send smaller movements, many times a second.
-const wheelNotch = 60
-
-// scrollWheel scrolls by d. A mouse wheel moves in steps, which are eased. A
-// touchpad must follow the fingers directly.
+// scrollWheel scrolls by d, as reported by Gio.
 func (a *App) scrollWheel(gtx layout.Context, g *glide, d float32, move func(int)) {
-	// Gio reports distances without the display's scale.
-	px := d * gtx.Metric.PxPerDp
-	if d >= wheelNotch || d <= -wheelNotch {
-		g.add(px)
-		return
-	}
-	move(g.direct(px))
+	move(g.wheel(gtx, d))
 }

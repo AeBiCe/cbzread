@@ -587,7 +587,9 @@ type grid struct {
 	size  image.Point
 	rows  []gridRow
 	wheel float32 // wheel movement towards the next step
-	part  glide   // scrolling by less than a pixel
+	zooms bool    // Ctrl with the wheel changes the size
+	glide glide   // scrolling that goes on
+	clock frameClock
 }
 
 // section is a part of a grid with a title above it.
@@ -693,10 +695,16 @@ func (g *grid) colsAt(level int) int {
 	return max(int(float64(g.inner)/cell), 1)
 }
 
-// zoomInput handles Ctrl with the mouse wheel. To get at that, it has to take
-// all other scrolling too, and pass it on to the list. zoomArea must follow
-// after the grid is drawn.
+// zoomInput makes Ctrl with the mouse wheel change the size. It must be called before
+// layout.
 func (g *grid) zoomInput(gtx layout.Context) {
+	g.zooms = true
+	g.wheelInput(gtx)
+}
+
+// wheelInput handles the mouse wheel in place of the list, which would jump by a whole
+// step of it at once.
+func (g *grid) wheelInput(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target: &g.wheel, Kinds: pointer.Scroll,
@@ -709,10 +717,9 @@ func (g *grid) zoomInput(gtx layout.Context) {
 		if !ok || e.Kind != pointer.Scroll {
 			continue
 		}
-		if !e.Modifiers.Contain(key.ModCtrl) {
+		if !g.zooms || !e.Modifiers.Contain(key.ModCtrl) {
 			g.wheel = 0
-			g.list.Position.Offset += g.part.direct(e.Scroll.Y)
-			g.list.Position.BeforeEnd = true
+			g.scrollBy(g.glide.wheel(gtx, e.Scroll.Y))
 			continue
 		}
 		// Touchpads send many small movements, so collect them.
@@ -724,10 +731,34 @@ func (g *grid) zoomInput(gtx layout.Context) {
 	}
 }
 
-func (g *grid) zoomArea(gtx layout.Context) {
-	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
-	event.Op(gtx.Ops, &g.wheel)
+func (g *grid) scrollBy(px int) {
+	if px != 0 {
+		g.list.Position.Offset += px
+		g.list.Position.BeforeEnd = true
+	}
+}
+
+// animate continues scrolling that has not ended.
+func (g *grid) animate(gtx layout.Context) {
+	if g.list.Scrollbar.Dragging() {
+		g.glide.stop()
+	}
+	moving := g.glide.moving()
+	dt := g.clock.tick(gtx.Now, moving)
+	if moving {
+		g.scrollBy(g.glide.step(dt))
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}
+
+// stopAtEnds ends scrolling that cannot go further. The list must have been drawn.
+func (g *grid) stopAtEnds() {
+	pos, left := g.list.Position, g.glide.left
+	first := pos.First == 0 && pos.Offset <= 0
+	last := pos.First+pos.Count >= len(g.rows) && pos.OffsetLast >= 0
+	if (left < 0 && first) || (left > 0 && last) {
+		g.glide.stop()
+	}
 }
 
 // columns returns the width of a cell, how many fit next to each other, and
@@ -800,6 +831,8 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 		return open
 	}
 
+	g.wheelInput(gtx)
+	eased := false // whether to scroll to the selection bit by bit
 	page, half := max(view.Y/size.Y, 1), max(view.Y/size.Y/2, 1)
 	for in != nil {
 		action, ok := in.next(gtx, keys.Left, keys.Right, keys.Up, keys.Down, keys.PageUp, keys.PageDown,
@@ -854,6 +887,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 			continue
 		}
 		g.sel(min(max(to, 0), n-1))
+		eased = true
 	}
 	titleY := textDp(gtx, 36)
 	height := func(r gridRow) int {
@@ -871,20 +905,43 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 		if row > 0 && g.rows[row-1].title != "" {
 			first--
 		}
-		top := -pos.Offset
+		// Everything is relative to the top of the row that is now the first one.
+		top := 0
 		for i := pos.First; i < first; i++ {
 			top += height(g.rows[i])
 		}
-		if first < pos.First {
-			top = -1
+		for i := first; i < pos.First; i++ {
+			top -= height(g.rows[i])
 		}
-		if top < 0 {
-			pos.First, pos.Offset = first, 0
-		} else if (row > first && top+titleY+size.Y > view.Y) || (row == first && top+size.Y > view.Y) {
-			pos.First, pos.Offset = row, min(size.Y-view.Y, 0)
+		bottom := top + size.Y
+		if row > first {
+			bottom += titleY
+		}
+		if !eased {
+			g.glide.stop()
+		}
+		// This is where the scrolling ends that is going on.
+		at := pos.Offset + int(math.Round(g.glide.left))
+		to := at
+		if top < at {
+			to = top
+		} else if bottom > at+view.Y {
+			to = bottom - max(view.Y, size.Y) // If there is no room, show at least its start.
+		}
+		by := to - pos.Offset
+		switch {
+		case to == at:
+		case eased && by <= 2*view.Y && by >= -2*view.Y:
+			g.glide.left = float64(by)
+		default: // From far away, seeing it all pass by would only take time.
+			g.glide.stop()
+			if pos.First, pos.Offset = first, 0; to != top {
+				pos.First, pos.Offset = row, min(size.Y-view.Y, 0)
+			}
 		}
 		pos.BeforeEnd = true
 	}
+	g.animate(gtx)
 
 	defer clip.Rect{Max: view}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &g.mouse)
@@ -954,6 +1011,10 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 		}
 		return layout.Dimensions{Size: image.Pt(view.X, size.Y)}
 	})
+	g.stopAtEnds()
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &g.wheel)
+	pass.Pop()
 	if i := g.released(gtx); i >= 0 && i < n {
 		open = i
 	}

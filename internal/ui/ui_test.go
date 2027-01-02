@@ -123,7 +123,7 @@ func (d *driver) settle() {
 		scanning := d.a.scanning
 		d.a.mu.Unlock()
 		saving := slices.ContainsFunc(d.a.servers, func(s *server) bool { return s.client != nil && s.client.Waiting() > 0 })
-		if !scanning && !saving && d.a.pending.Load() == 0 && d.a.cache.Idle() && !d.a.reader.glideX.moving() && !d.a.reader.glideY.moving() {
+		if !scanning && !saving && d.a.pending.Load() == 0 && d.a.cache.Idle() && !d.gliding() {
 			d.frame()
 			d.frame()
 			if d.a.cache.Idle() && d.a.pending.Load() == 0 {
@@ -135,13 +135,27 @@ func (d *driver) settle() {
 	d.t.Fatalf("never settled: cache idle %v, pending %d, gliding %v %v, %+v", d.a.cache.Idle(), d.a.pending.Load(), r.glideX.moving(), r.glideY.moving(), r.strip.Position)
 }
 
+// gliding reports whether anything is still scrolling.
+func (d *driver) gliding() bool {
+	a := d.a
+	grids := []*grid{&a.covers, &a.issues.grid, &a.pages.grid, &a.reader.pane}
+	for _, s := range a.servers {
+		for _, f := range s.folders {
+			grids = append(grids, &f.grid, &f.detail.grid)
+		}
+	}
+	return a.reader.glideX.moving() || a.reader.glideY.moving() || slices.ContainsFunc(grids, func(g *grid) bool {
+		return g.glide.moving() && !g.clock.last.Before(d.now) // It is on screen.
+	})
+}
+
 // settlePicker draws frames until the picker has listed its folder.
 func (d *driver) settlePicker(p *Picker) {
 	d.t.Helper()
 	d.size = image.Pt(760, 600)
 	for range 1000 {
 		d.frame()
-		if !p.loading {
+		if !p.loading && !p.grid.glide.moving() {
 			d.frame()
 			d.frame()
 			return
