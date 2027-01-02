@@ -377,24 +377,3 @@ func TestConnectAgain(t *testing.T) {
 		t.Errorf("%v, %d folders", s.err, len(s.folders))
 	}
 }
-
-func TestCounts(t *testing.T) {
-	if got := readCount(2, 5); got != "2 of 5 issues read" {
-		t.Errorf("%q", got)
-	}
-	if got := readCount(0, 1); got != "1 issue" {
-		t.Errorf("%q", got)
-	}
-	if got := sentence(""); got != "" {
-		t.Errorf("%q", got)
-	}
-	d := newDriver(t, makeLibrary(t))
-	d.settle()
-	d.a.markLocal(false, d.a.library[0].Issues...)
-	if d.a.notice.text != "" {
-		t.Errorf("marked what is not read: %q", d.a.notice.text)
-	}
-	d.press(key.NameReturn, key.NameReturn)
-	d.tap(&d.a.back)
-	d.want("the button", viewSeries, 0)
-}

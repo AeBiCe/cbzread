@@ -1017,8 +1017,7 @@ func TestEndCard(t *testing.T) {
 	if d.want("next issue", viewReader, 0); d.a.book.Info().Number != "2" {
 		t.Errorf("in %s", d.a.book.Info().Number)
 	}
-	d.press("3", key.NameEnd)
-	d.press(key.NameRightArrow) // To the bottom of the page.
+	d.press("3", key.NameEnd) // This is the bottom of the last page.
 	d.press(key.NameRightArrow)
 	if !d.a.reader.card {
 		t.Error("no card in a webtoon")

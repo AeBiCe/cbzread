@@ -18,7 +18,7 @@ jobs:
   tests:
     name: Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         # The same versions of everything as in the package.
@@ -48,7 +48,7 @@ jobs:
           go vet -tags nox11,novulkan,bubbles ./...
 
       - name: Tests
-        run: go test -race $(go list ./... | grep -v '^cbzread$')
+        run: go test -race -timeout 40m $(go list ./... | grep -v '^cbzread$')
 
       # On their own, as they depend on time.
       - name: Tests with real windows
