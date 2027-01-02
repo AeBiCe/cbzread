@@ -4,10 +4,11 @@ import (
 	"image"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/text"
+	"gioui.org/op/paint"
 	"gioui.org/widget/material"
 
 	"cbzread/internal/keys"
@@ -38,14 +39,15 @@ func (a *App) layoutEnd(gtx layout.Context) {
 	if s != nil {
 		name = s.name(s.at)
 	}
-	title, hint := "The end of "+name, ""
+	title, before, after := "The end of "+name, "", ""
 	if next >= 0 {
-		a.nextIssue.label = "Next: " + s.name(next)
-		if k := firstKey(keys.Right); k != "" {
-			hint = "or press " + k + " again"
+		title, before = s.name(next), title+". Next:"
+		if n := s.pages(next); n > 0 {
+			after = count(n, "page")
 		}
+		a.nextIssue.label, a.nextIssue.wide, a.nextIssue.hint = "Read on", true, firstKey(keys.Right)
 	} else if s != nil && s.len() > 1 {
-		hint = "That was the last one."
+		after = "That was the last one."
 	}
 	a.leave.label = "Back to the series"
 	if a.from == viewLibrary {
@@ -55,31 +57,35 @@ func (a *App) layoutEnd(gtx layout.Context) {
 		a.leave.label = "Exit"
 	}
 	view := gtx.Constraints.Max
-	cgtx := gtx
-	cgtx.Constraints = layout.Constraints{Max: image.Pt(max(min(view.X-gtx.Dp(32), gtx.Dp(420)), 1), view.Y)}
+	dim := colPage
+	dim.A = 0xb8
+	paint.Fill(gtx.Ops, dim)
+	pad := gtx.Dp(24)
+	wide := gtx.Dp(360)
+	if next >= 0 {
+		wide = gtx.Dp(460)
+	}
+	wide = max(min(wide, view.X-gtx.Dp(32)), 1)
 	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(24).Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-		row := func(w layout.Widget) layout.FlexChild {
-			return layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Inset{Bottom: 12}.Layout(gtx, w) })
+	dims := func() layout.Dimensions {
+		left, least := pad, 0
+		if next >= 0 && wide > gtx.Dp(340) {
+			box := image.Pt(gtx.Dp(132), gtx.Dp(198))
+			area := image.Rectangle{Min: image.Pt(pad, pad), Max: image.Pt(pad, pad).Add(box)}
+			if img := s.cover(next, box); img != nil {
+				drawCover(gtx, img, area)
+			} else {
+				fillShape(gtx, corners(gtx, area, coverRadius).Op(gtx.Ops), colPanel)
+			}
+			left, least = area.Max.X+pad, box.Y
 		}
-		rows := []layout.FlexChild{row(func(gtx layout.Context) layout.Dimensions {
-			l := material.Label(a.th, 18, title)
-			l.Alignment, l.Color, l.MaxLines = text.Middle, colTitle, 3
-			return l.Layout(gtx)
-		})}
-		if next >= 0 {
-			rows = append(rows, row(func(gtx layout.Context) layout.Dimensions { return a.nextIssue.layout(gtx, a.th) }))
-		}
-		if hint != "" {
-			rows = append(rows, row(func(gtx layout.Context) layout.Dimensions {
-				l := material.Label(a.th, 13, hint)
-				l.Color = colDim
-				return l.Layout(gtx)
-			}))
-		}
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.leave.layout(gtx, a.th) }))
-		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx, rows...)
-	})
+		tgtx := gtx
+		tgtx.Constraints = layout.Constraints{Min: image.Pt(0, least), Max: image.Pt(max(wide-left-pad, 1), max(view.Y, least))}
+		at := op.Offset(image.Pt(left, pad)).Push(gtx.Ops)
+		h := a.endText(tgtx, before, title, after, next >= 0).Size.Y
+		at.Pop()
+		return layout.Dimensions{Size: image.Pt(wide, h+2*pad)}
+	}()
 	call := macro.Stop()
 	defer op.Offset(view.Sub(dims.Size).Div(2)).Push(gtx.Ops).Pop()
 	shape := floating(gtx, image.Rectangle{Max: dims.Size}, 12)
@@ -101,4 +107,45 @@ func (a *App) layoutEnd(gtx layout.Context) {
 			}
 		})
 	}
+}
+
+// endText has the text at the top, and the buttons at the bottom.
+func (a *App) endText(gtx layout.Context, before, title, after string, next bool) layout.Dimensions {
+	least := gtx.Constraints.Min.Y
+	gtx.Constraints.Min = image.Point{}
+	record := func(rows ...layout.FlexChild) (int, op.CallOp) {
+		macro := op.Record(gtx.Ops)
+		h := layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...).Size.Y
+		return h, macro.Stop()
+	}
+	small := func(s string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if s == "" {
+				return layout.Dimensions{}
+			}
+			l := material.Label(a.th, 13, s)
+			l.Color, l.MaxLines = colDim, 2
+			return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout)
+		})
+	}
+	l := material.Label(a.th, 20, title)
+	l.Color, l.Font.Weight, l.MaxLines = colTitle, font.SemiBold, 3
+	name := layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout) })
+	textHeight, drawText := record(small(before), name, small(after))
+	button := func(b *button) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = textDp(gtx, mainHeight)
+			return b.layout(gtx, a.th)
+		})
+	}
+	buttons := []layout.FlexChild{button(&a.leave)}
+	if next {
+		buttons = append([]layout.FlexChild{button(&a.nextIssue), layout.Rigid(layout.Spacer{Height: 8}.Layout)}, buttons...)
+	}
+	h, drawButtons := record(buttons...)
+	y := max(textHeight+gtx.Dp(16), least-h)
+	drawText.Add(gtx.Ops)
+	defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
+	drawButtons.Add(gtx.Ops)
+	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y+h)}
 }

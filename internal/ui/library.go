@@ -468,7 +468,7 @@ func (a *App) searchField(gtx layout.Context, typing bool) layout.Dimensions {
 	if a.search.Len() == 0 {
 		if k := firstKey(keys.Search); !typing && labelWidth(gtx, a.th, 14, hint) < dims.Size.X-gtx.Dp(80) {
 			macro := op.Record(gtx.Ops)
-			size := keycap(gtx, a.th, k).Size
+			size := keycap(gtx, a.th, k, colChosen, colText).Size
 			call := macro.Stop()
 			defer op.Offset(image.Pt(dims.Size.X-size.X-gtx.Dp(8), (dims.Size.Y-size.Y)/2)).Push(gtx.Ops).Pop()
 			call.Add(gtx.Ops)

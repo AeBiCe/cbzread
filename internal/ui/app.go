@@ -187,7 +187,7 @@ func New(roots []string, store *progress.Store, host Host) *App {
 	a := &App{
 		host: host, th: th, progress: store, scanning: true,
 		back: button{label: "Back", icon: iconBack, action: keys.Back}, exit: button{label: "Exit", action: keys.Back}, thumbs: button{label: "Thumbnails", icon: iconPages, action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
-		full: button{icon: iconFull, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
+		backTo: button{solid: true}, leave: button{wide: true, fill: true}, full: button{icon: iconFull, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
 		previous: button{label: "Previous issue", icon: iconPrevious, action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", icon: iconNext, action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
 		open:     button{icon: iconFolder, tip: "Open a comic, or add a folder", action: keys.Open, drop: 4},
@@ -537,6 +537,8 @@ func (a *App) openComic(s comic.Series, i int) bool {
 		at:       i,
 		len:      func() int { return len(s.Issues) },
 		name:     func(i int) string { return s.Issues[i].Info.IssueName() },
+		cover:    func(i int, box image.Point) *pix.Image { return a.smallCover(s.Issues[i].Path, box) },
+		pages:    func(i int) int { return s.Issues[i].Pages },
 		readable: func(i int) bool { return s.Issues[i].Err == nil },
 		open:     func(i int) bool { return a.openComic(s, i) },
 	}
@@ -583,6 +585,12 @@ func (a *App) closeBook() {
 		a.book.close()
 		a.book = nil
 	}
+}
+
+// smallCover is the cover of a local comic.
+func (a *App) smallCover(path string, box image.Point) *pix.Image {
+	img, _ := a.cache.Get(pix.Key{Book: path, Use: pix.Small}, box, coverFetch(path))
+	return img
 }
 
 func coverFetch(path string) pix.Fetch {

@@ -139,7 +139,7 @@ func (a *App) progressSaved(err error) {
 func (a *App) layoutBackTo(gtx layout.Context) {
 	p, r := &a.place, &a.reader
 	first, last := a.spread(r.page)
-	if p.back < 0 || !(p.looking || r.showBar) || r.guide.open() || (p.back >= first && p.back <= last) {
+	if p.back < 0 || !(p.looking || r.showBar) || r.guide.open() || r.card || (p.back >= first && p.back <= last) {
 		a.backTo.clicked = false
 		return
 	}

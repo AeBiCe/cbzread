@@ -64,6 +64,10 @@ type button struct {
 	plain   bool        // has no background; for what matters less
 	accent  bool        // has the accent color, but only in its text
 	fill    bool        // is as high as it is told to be
+	wide    bool        // is as wide as there is room
+	solid   bool        // is on top of a page, so it needs a background
+	hint    string      // a key, at the right edge
+	apart   bool        // a line divides it from those before it
 	quiet   bool        // has no outline, and is dim; for a choice above a list
 	named   bool        // has both an icon and the label
 	tab     bool        // one of several places, with a line below the current one
@@ -109,6 +113,9 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	case b.primary && !b.small:
 		size.Y = textDp(gtx, mainHeight)
 	}
+	if b.wide {
+		size.X = gtx.Constraints.Max.X
+	}
 	area := image.Rectangle{Max: size}
 	shape := corners(gtx, area, 6)
 	switch {
@@ -118,6 +125,8 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		fillShape(gtx, shape.Op(gtx.Ops), colAccent)
 	case !b.tab && (hovered || b.active):
 		fillShape(gtx, shape.Op(gtx.Ops), colHover)
+	case b.solid:
+		fillShape(gtx, shape.Op(gtx.Ops), colRaised)
 	}
 	c := colText
 	switch {
@@ -143,6 +152,9 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	pointer.CursorPointer.Add(gtx.Ops)
 	b.click.Add(gtx.Ops)
 	text, weight, side := b.style()
+	if b.wide {
+		side = 14
+	}
 	room, x := size.X-2*gtx.Dp(side), gtx.Dp(side)
 	if b.icon != nil {
 		square := image.Rect(0, 0, size.Y, size.Y)
@@ -157,6 +169,20 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		room -= gtx.Dp(moreWidth)
 		d, at := float32(gtx.Dp(4)), layout.FPt(image.Pt(size.X-x, size.Y/2))
 		line(gtx, colDim, float32(gtx.Dp(2))*0.8, at.Add(f32.Pt(-2*d, -d/2)), at.Add(f32.Pt(-d, d/2)), at.Add(f32.Pt(0, -d/2)))
+	}
+	if b.hint != "" {
+		back := colChosen
+		if b.primary {
+			back = colOnAccent
+			back.A = 0x28
+		}
+		macro := op.Record(gtx.Ops)
+		cap := keycap(gtx, th, b.hint, back, c).Size
+		call := macro.Stop()
+		at := op.Offset(image.Pt(size.X-cap.X-gtx.Dp(10), (size.Y-cap.Y)/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		at.Pop()
+		room -= cap.X
 	}
 	l := material.Label(th, text, b.label)
 	l.MaxLines, l.Color, l.Font.Weight = 1, c, weight
@@ -227,6 +253,9 @@ func (a *App) makeRoom(gtx layout.Context, title int, status string, left, right
 		w := title + labelWidth(gtx, a.th, 14, status)
 		for _, b := range slices.Concat(left, right) {
 			w += b.width(gtx, a.th) + gap
+			if b.apart {
+				w += gap
+			}
 		}
 		return w
 	}
@@ -255,15 +284,19 @@ func (a *App) makeRoom(gtx layout.Context, title int, status string, left, right
 // header has a title between two groups of buttons. The status is next to the
 // right one.
 func (a *App) header(gtx layout.Context, title, status string, left, right []*button) layout.Dimensions {
-	return a.headerWith(gtx, title, status, false, left, right)
+	return a.headerWith(gtx, title, "", status, false, left, right)
 }
 
-// headerWith can have the title in the middle of the header, or as close to that as
-// the buttons allow.
-func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, left, right []*button) layout.Dimensions {
+// headerWith can have a smaller title in the middle of the header, or as close to
+// that as the buttons allow. The rest of the title is dim.
+func (a *App) headerWith(gtx layout.Context, title, rest, status string, middle bool, left, right []*button) layout.Dimensions {
 	side := barSides(gtx)
 	return layout.Inset{Top: barPad, Bottom: barPad, Left: side, Right: side}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		room := min(labelWidth(gtx, a.th, 18, title), gtx.Dp(160)) + gtx.Dp(20)
+		size, most := unit.Sp(18), gtx.Dp(160)
+		if middle {
+			size, most = 14, gtx.Dp(200)
+		}
+		room := min(labelWidth(gtx, a.th, size, title+" "+rest), most) + gtx.Dp(20)
 		status, left, right := a.makeRoom(gtx, room, status, left, right)
 		var row []layout.FlexChild
 		width, x := gtx.Constraints.Max.X, 0
@@ -278,20 +311,31 @@ func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, 
 		}
 		row = append(row,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := material.Label(a.th, 18, title)
+				l := material.Label(a.th, size, title)
 				l.MaxLines, l.Font.Weight, l.Color = 1, font.SemiBold, colTitle
 				before, after := gtx.Dp(12), gtx.Dp(12)
 				if len(left) > 0 {
 					before = gtx.Dp(4)
 				}
 				if free := gtx.Constraints.Max.X; middle {
-					w := labelWidth(gtx, a.th, 18, title, font.SemiBold)
+					w := labelWidth(gtx, a.th, size, title, font.SemiBold)
+					if rest != "" {
+						w += gtx.Dp(5) + labelWidth(gtx, a.th, size, rest)
+					}
 					before = max(min((width-w)/2-x, free-w-after), before)
 				}
 				defer op.Offset(image.Pt(before, 0)).Push(gtx.Ops).Pop()
 				room := gtx
 				room.Constraints = layout.Constraints{Max: image.Pt(max(gtx.Constraints.Max.X-before-after, 0), gtx.Constraints.Max.Y)}
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, l.Layout(room).Size.Y)}
+				dims := l.Layout(room).Size
+				if x := dims.X + gtx.Dp(5); rest != "" && x < room.Constraints.Max.X {
+					defer op.Offset(image.Pt(x, 0)).Push(gtx.Ops).Pop()
+					room.Constraints.Max.X -= x
+					r := material.Label(a.th, size, rest)
+					r.MaxLines, r.Color = 1, colDim
+					r.Layout(room)
+				}
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, dims.Y)}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.X /= 2
@@ -303,7 +347,14 @@ func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, 
 		for _, b := range right {
 			b.end = true
 			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				before := unit.Dp(8)
+				if b.apart {
+					x, h := gtx.Dp(8), textDp(gtx, 20)
+					top := (textDp(gtx, controlHeight) - h) / 2
+					fillRect(gtx, image.Rect(x, top, x+max(gtx.Dp(1), 1), top+h), colChosen)
+					before = 16
+				}
+				return layout.Inset{Left: before}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return b.layout(gtx, a.th)
 				})
 			}))

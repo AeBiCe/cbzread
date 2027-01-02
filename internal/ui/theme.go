@@ -111,22 +111,56 @@ func heading(th *material.Theme, s string) material.LabelStyle {
 }
 
 // keycap shows a key. Without one, it takes no room.
-func keycap(gtx layout.Context, th *material.Theme, name string) layout.Dimensions {
+func keycap(gtx layout.Context, th *material.Theme, name string, back, c color.NRGBA) layout.Dimensions {
 	if name == "" {
 		return layout.Dimensions{}
 	}
 	l := material.Label(th, 11, name)
-	l.MaxLines, l.Font.Weight = 1, font.Medium
+	l.MaxLines, l.Font.Weight, l.Color = 1, font.Medium, c
 	gtx.Constraints.Min = image.Point{}
 	macro := op.Record(gtx.Ops)
 	dims := l.Layout(gtx)
 	call := macro.Stop()
 	h := textDp(gtx, 20)
 	size := image.Pt(max(dims.Size.X+gtx.Dp(10), h), h)
-	fillShape(gtx, corners(gtx, image.Rectangle{Max: size}, 4).Op(gtx.Ops), colChosen)
+	fillShape(gtx, corners(gtx, image.Rectangle{Max: size}, 4).Op(gtx.Ops), back)
 	defer op.Offset(size.Sub(dims.Size).Div(2)).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: size}
+}
+
+// segment is one of a few choices next to each other, of which one is active.
+// Around all of them there is a background; see segments.
+func segment(gtx layout.Context, th *material.Theme, r image.Rectangle, label string, active, hovered, selected bool) {
+	c := colDim
+	if active {
+		fillShape(gtx, corners(gtx, r, 6).Op(gtx.Ops), colChosen)
+	}
+	if active || hovered {
+		c = colTitle
+	}
+	if selected {
+		ring(gtx, r.Inset(gtx.Dp(2)), 4, 0, colAccent)
+	}
+	l := material.Label(th, 13, label)
+	l.MaxLines, l.Font.Weight, l.Color = 1, font.Medium, c
+	gtx.Constraints = layout.Constraints{Max: r.Size()}
+	macro := op.Record(gtx.Ops)
+	dims := l.Layout(gtx)
+	call := macro.Stop()
+	defer op.Offset(center(dims.Size, r).Min).Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
+}
+
+// segments divides the room for n segments, and draws what is behind them.
+func segments(gtx layout.Context, r image.Rectangle, n int) []image.Rectangle {
+	fillShape(gtx, corners(gtx, r, 8).Op(gtx.Ops), colBg)
+	r = r.Inset(gtx.Dp(2))
+	all := make([]image.Rectangle, n)
+	for i := range all {
+		all[i] = image.Rect(r.Min.X+r.Dx()*i/n, r.Min.Y, r.Min.X+r.Dx()*(i+1)/n, r.Max.Y)
+	}
+	return all
 }
 
 // floating draws the background of something that lies above the page, such as a

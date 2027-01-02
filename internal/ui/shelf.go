@@ -7,6 +7,8 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
+
+	"cbzread/internal/pix"
 )
 
 // shelf is the series or list that the open comic is part of.
@@ -14,6 +16,9 @@ type shelf struct {
 	at   int // index of the open comic
 	len  func() int
 	name func(i int) string
+	// cover is small at first. The number of pages is 0 if it is not known.
+	cover func(i int, box image.Point) *pix.Image
+	pages func(i int) int
 	// readable reports whether comic i can be opened.
 	readable func(i int) bool
 	open     func(i int) bool
@@ -76,6 +81,7 @@ func (a *App) layoutNext(gtx layout.Context) {
 		return
 	}
 	view, margin := gtx.Constraints.Max, gtx.Dp(16)
+	a.nextIssue.wide, a.nextIssue.hint = false, ""
 	a.nextIssue.label = "Next: " + a.book.shelf.name(next)
 	macro := op.Record(gtx.Ops)
 	bgtx := gtx

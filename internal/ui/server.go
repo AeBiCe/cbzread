@@ -562,6 +562,8 @@ func (a *App) openRemote(s *server, f *folder, i int) {
 			at:       i,
 			len:      func() int { return len(f.entries) },
 			name:     func(i int) string { return f.entries[i].Info.Title },
+			cover:    func(i int, box image.Point) *pix.Image { return a.serverCover(s, f.entries[i], box) },
+			pages:    func(i int) int { return f.entries[i].Pages },
 			readable: func(i int) bool { return f.entries[i].Stream != "" },
 			open: func(i int) bool {
 				a.openRemote(s, f, i)

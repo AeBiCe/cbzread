@@ -933,7 +933,7 @@ func TestModeIsKeptPerSeries(t *testing.T) {
 	d.shot("view-menu-before")
 	d.tap(&d.a.menu)
 	d.shot("view-menu")
-	d.chooseItem("Use this for all")
+	d.chooseItem("Use this for all series")
 	if v := d.a.progress.View(); len(v.Series) != 0 || v.ReadingMode != "two-pages" || v.Fit != "width" {
 		t.Errorf("for all: %+v", v)
 	}

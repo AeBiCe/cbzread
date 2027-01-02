@@ -61,10 +61,7 @@ func (a *App) localTiles() []resumeTile {
 		e := s.Issues[u.issue]
 		t := resumeTile{
 			name: s.Name, sub: readStatus(a.readState(e), e.Pages), part: a.readState(e).part(e.Pages),
-			cover: func(box image.Point) *pix.Image {
-				img, _ := a.cache.Get(pix.Key{Book: e.Path, Use: pix.Small}, box, coverFetch(e.Path))
-				return img
-			},
+			cover: func(box image.Point) *pix.Image { return a.smallCover(e.Path, box) },
 			open: func() {
 				if a.openComic(s, u.issue) {
 					a.readOn()

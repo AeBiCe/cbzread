@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"log"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"cbzread/internal/comic"
 	"cbzread/internal/keys"
+	"cbzread/internal/pix"
 	"cbzread/internal/progress"
 	"cbzread/internal/settings"
 	"cbzread/internal/theme"
@@ -490,6 +492,8 @@ func (a *App) besides(e comic.Entry) *shelf {
 		name: func(i int) string {
 			return comic.Clean(strings.TrimSuffix(filepath.Base(all[i]), filepath.Ext(all[i])))
 		},
+		cover:    func(i int, box image.Point) *pix.Image { return a.smallCover(all[i], box) },
+		pages:    func(int) int { return 0 },
 		readable: func(int) bool { return true },
 		open: func(i int) bool {
 			var found []comic.Entry

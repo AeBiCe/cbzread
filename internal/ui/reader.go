@@ -5,9 +5,11 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -15,7 +17,9 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget/material"
 
 	"cbzread/internal/keys"
 	"cbzread/internal/pix"
@@ -183,7 +187,7 @@ func (a *App) layoutReader(gtx layout.Context) {
 	}
 	within(gtx, image.Rect(0, 0, left, view.Y), func(gtx layout.Context) {
 		line := gtx.Dp(1)
-		fillRect(gtx, image.Rect(left-line, 0, left, view.Y), colPanel)
+		fillRect(gtx, image.Rect(left-line, 0, left, view.Y), colLine)
 		clicked := r.pane.layout(gtx, a.th, b.PageCount(), nil, func(gtx layout.Context, i int) image.Rectangle {
 			img, err := a.cache.Get(pix.Key{Book: b.ID(), Page: i, Use: pix.Thumb}, thumbBox(gtx), b.fetch(i, thumbBox(gtx).X))
 			return a.thumbnail(gtx, img, err, fmt.Sprint(i+1), "")
@@ -208,6 +212,7 @@ func (a *App) layoutReading(gtx layout.Context) {
 	a.sliderInput(gtx)
 
 	area := clip.Rect{Max: view}.Push(gtx.Ops)
+	paint.Fill(gtx.Ops, colPage)
 	a.animate(gtx)
 	a.place.scrolled = a.place.scrolled || r.scrolled
 	if r.scrolled {
@@ -249,7 +254,7 @@ func (a *App) layoutReading(gtx layout.Context) {
 	}
 	// The bars are on top of the page, so that it stays as it is.
 	if !r.showBar {
-		a.drawProgress(gtx, image.Rect(0, view.Y-gtx.Dp(3), view.X, view.Y))
+		a.drawProgress(gtx, image.Rect(0, view.Y-gtx.Dp(2), view.X, view.Y))
 		return
 	}
 	a.layoutSlider(gtx)
@@ -281,11 +286,17 @@ func (a *App) layoutTools(gtx layout.Context) {
 	if b.shelf.beside(1) >= 0 {
 		right = append(right, &a.next)
 	}
-	dims := a.headerWith(gtx, b.Info().Name(), status, true, left, append(right, &a.full, &a.menu))
+	a.full.apart = len(right) > 0
+	title, rest := b.Info().Name(), ""
+	if after, ok := strings.CutPrefix(title, b.Info().Series); ok && b.Info().Series != "" {
+		title, rest = b.Info().Series, strings.TrimSpace(strings.TrimPrefix(after, ":"))
+	}
+	dims := a.headerWith(gtx, title, rest, status, true, left, append(right, &a.full, &a.menu))
 	call := macro.Stop()
 	top := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &r.topTag) // Keep clicks from reaching the page.
 	fillRect(gtx, image.Rectangle{Max: dims.Size}, colBg)
+	barLine(gtx, dims.Size.Y)
 	call.Add(gtx.Ops)
 	top.Pop()
 	clicked := func(b *button) bool {
@@ -319,11 +330,12 @@ func (a *App) drawProgress(gtx layout.Context, rect image.Rectangle) {
 	fillRect(gtx, rect, colAccent)
 }
 
-const sliderHeight = unit.Dp(44)
+const sliderHeight = unit.Dp(48)
 
 // sliderTrack is the horizontal range of the slider.
 func sliderTrack(gtx layout.Context) (x0, x1 int) {
-	return textDp(gtx, 110), max(gtx.Constraints.Max.X-gtx.Dp(24), textDp(gtx, 110)+1)
+	x0 = pageMargin(gtx) + textDp(gtx, 92)
+	return x0, max(gtx.Constraints.Max.X-pageMargin(gtx), x0+1)
 }
 
 func (a *App) sliderInput(gtx layout.Context) {
@@ -352,15 +364,22 @@ func (a *App) layoutSlider(gtx layout.Context) {
 	within(gtx, image.Rect(0, view.Y-h, view.X, view.Y), func(gtx layout.Context) {
 		event.Op(gtx.Ops, &r.downTag)
 		fillRect(gtx, image.Rect(0, 0, view.X, h), colBg)
+		fillRect(gtx, image.Rect(0, 0, view.X, max(gtx.Dp(1), 1)), colLine)
 		x0, x1 := sliderTrack(gtx)
-		label := image.Rect(0, h/2-textDp(gtx, 10), x0, h)
 		page := fmt.Sprint(r.page + 1)
 		if last := a.reached(); last != r.page {
 			page += fmt.Sprintf("–%d", last+1)
 		}
-		a.textIn(gtx, label, fmt.Sprintf("%s / %d", page, a.book.PageCount()), 14, colText, 1)
+		within(gtx, image.Rect(pageMargin(gtx), 0, x0, h), func(gtx layout.Context) {
+			at, all := material.Label(a.th, 13, page), material.Label(a.th, 13, fmt.Sprintf(" / %d", a.book.PageCount()))
+			at.Color, at.Font.Weight, at.MaxLines = colTitle, font.Medium, 1
+			all.Color, all.MaxLines = colDim, 1
+			defer op.Offset(image.Pt(0, (h-textDp(gtx, 16))/2)).Push(gtx.Ops).Pop()
+			layout.Flex{}.Layout(gtx, layout.Rigid(at.Layout), layout.Rigid(all.Layout))
+		})
 		t := gtx.Dp(2)
-		a.drawProgress(gtx, image.Rect(x0, h/2-t, x1, h/2+t))
+		track := image.Rect(x0, h/2-t, x1, h/2+t)
+		drawBar(gtx, track, r.at, colChosen, colAccent)
 		x, knob := x0+int(r.at*float32(x1-x0)), gtx.Dp(7)
 		fillShape(gtx, corners(gtx, image.Rect(x-knob, h/2-knob, x+knob, h/2+knob), 7).Op(gtx.Ops), colAccent)
 		pointer.CursorPointer.Add(gtx.Ops)
