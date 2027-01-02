@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,36 @@ import (
 	"cbzread/internal/settings"
 )
 
+// pageOf is a page with a number and a size.
+type pageOf struct {
+	i    int
+	size image.Point
+}
+
+// drawn has the pages drawn before, as nearly all tests use the same.
+var drawn sync.Map
+
+func drawPage(p pageOf) []byte {
+	if data, ok := drawn.Load(p); ok {
+		return data.([]byte)
+	}
+	i, size := p.i, p.size
+	img := image.NewRGBA(image.Rectangle{Max: size})
+	c := color.RGBA{uint8(40 + i*67%200), uint8(200 - i*41%180), uint8(90 + i*23%160), 255}
+	draw.Draw(img, img.Rect, image.NewUniform(c), image.Point{}, draw.Src)
+	// Panels, with a border showing where the page ends.
+	for y := range 3 {
+		for x := range 2 {
+			r := image.Rect(x*size.X/2, y*size.Y/3, (x+1)*size.X/2, (y+1)*size.Y/3).Inset(size.X / 30)
+			draw.Draw(img, r, image.NewUniform(color.RGBA{c.B, c.R, c.G, 255}), image.Point{}, draw.Src)
+		}
+	}
+	var buf bytes.Buffer
+	jpeg.Encode(&buf, img, nil)
+	drawn.Store(p, buf.Bytes())
+	return buf.Bytes()
+}
+
 // makeComic writes a CBZ whose pages have distinct colors.
 func makeComic(t testing.TB, path, info string, pages int, size image.Point) {
 	t.Helper()
@@ -41,18 +72,8 @@ func makeComic(t testing.TB, path, info string, pages int, size image.Point) {
 		fmt.Fprintf(f, "<ComicInfo>%s</ComicInfo>", info)
 	}
 	for i := range pages {
-		img := image.NewRGBA(image.Rectangle{Max: size})
-		c := color.RGBA{uint8(40 + i*67%200), uint8(200 - i*41%180), uint8(90 + i*23%160), 255}
-		draw.Draw(img, img.Rect, image.NewUniform(c), image.Point{}, draw.Src)
-		// Panels, with a border showing where the page ends.
-		for y := range 3 {
-			for x := range 2 {
-				r := image.Rect(x*size.X/2, y*size.Y/3, (x+1)*size.X/2, (y+1)*size.Y/3).Inset(size.X / 30)
-				draw.Draw(img, r, image.NewUniform(color.RGBA{c.B, c.R, c.G, 255}), image.Point{}, draw.Src)
-			}
-		}
 		f, _ := w.Create(fmt.Sprintf("p%d.jpg", i+1))
-		jpeg.Encode(f, img, nil)
+		f.Write(drawPage(pageOf{i, size}))
 		io.WriteString(f, filepath.Base(path)) // No two comics are the same.
 	}
 	w.Close()
