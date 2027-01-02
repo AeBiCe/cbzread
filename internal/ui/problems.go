@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/text"
 	"gioui.org/unit"
@@ -131,7 +132,8 @@ func (a *App) layoutProblems(gtx layout.Context) {
 	one := -1
 	a.withHeader(gtx, "Problems", "", []*button{&a.back}, []*button{&a.dismiss}, func(gtx layout.Context) {
 		scrolling(a.th, &a.problemList).Layout(gtx, len(a.problems)+1, func(gtx layout.Context, i int) layout.Dimensions {
-			return layout.Inset{Top: 8, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			side := unit.Dp(float32(pageMargin(gtx)) / gtx.Metric.PxPerDp)
+			return layout.Inset{Top: 12, Bottom: 12, Left: side, Right: side}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if i == len(a.problems) {
 					l := material.Label(a.th, 13, "Problems that you hide do not come back, even if they are still there.")
 					l.Color = colDim
@@ -188,11 +190,14 @@ func (a *App) failure(gtx layout.Context, what, detail string, buttons ...*butto
 					}
 					l := material.Label(a.th, size, s)
 					l.Alignment, l.Color = text.Middle, c
+					if size == 18 {
+						l.Font.Weight = font.SemiBold
+					}
 					return layout.Inset{Bottom: 10}.Layout(gtx, l.Layout)
 				})
 			}
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-				label(18, what, colText), label(14, detail, colDim),
+				label(18, what, colTitle), label(14, detail, colDim),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					var row []layout.FlexChild
 					for _, b := range buttons {

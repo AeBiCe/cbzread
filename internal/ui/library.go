@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"image"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"time"
@@ -230,11 +231,15 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 	if scanning {
 		status = "Searching… " + status
 	}
+	some := len(a.library) > 0 || scanning // Else there is nothing to search.
+	if !some {
+		status = ""
+	}
 
 	window := gtx.Constraints.Max
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.libraryHeader(gtx, a.tabs, status, true, typing, root != "")
+			return a.libraryHeader(gtx, a.tabs, status, some, typing, root != "")
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			size := layout.Dimensions{Size: gtx.Constraints.Max}
@@ -464,7 +469,7 @@ func (a *App) searchField(gtx layout.Context, typing bool) layout.Dimensions {
 	if a.source >= 0 {
 		hint = "Search " + a.servers[a.source].Name + ", then Enter"
 	}
-	dims := searchBar(gtx, a.th, &a.search, hint, iconSearch, typing)
+	dims := searchBar(gtx, a.th, &a.search, hint, iconSearch, colPanel, typing)
 	if a.search.Len() == 0 {
 		if k := firstKey(keys.Search); !typing && labelWidth(gtx, a.th, 14, hint) < dims.Size.X-gtx.Dp(80) {
 			macro := op.Record(gtx.Ops)
@@ -544,12 +549,13 @@ func (a *App) libraryButtons() {
 // pickFile asks for a comic to open in a new window, or a folder for the library.
 func (a *App) pickFile() { a.addFolder(a.host.Choose) }
 
-// searchBar is a field for text. It has a sign in front, unless that is nil.
-func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, sign icon, typing bool) layout.Dimensions {
+// searchBar is a field for text on a background. It has a sign in front, unless
+// that is nil.
+func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, sign icon, bg color.NRGBA, typing bool) layout.Dimensions {
 	height := textDp(gtx, controlHeight)
 	size := image.Pt(gtx.Constraints.Max.X, height)
 	r := image.Rectangle{Max: size}
-	fillShape(gtx, corners(gtx, r, 6).Op(gtx.Ops), colPanel)
+	fillShape(gtx, corners(gtx, r, 6).Op(gtx.Ops), bg)
 	x := gtx.Dp(12)
 	if sign != nil {
 		s := textDp(gtx, 16)

@@ -345,7 +345,7 @@ func TestChooseScheme(t *testing.T) {
 	d.a.SetLibrary(Library{Schemes: true})
 	d.settle()
 	d.press(",")
-	d.choose("Theme", 2)
+	d.choose("Color scheme", 0)
 	d.shot("schemes")
 	d.press(key.NameDownArrow, key.NameReturn)
 	if v := d.a.progress.View(); v.Theme != "base16-gruvbox" || v.Scheme == nil || colBg != rgb(0x1d2021) {

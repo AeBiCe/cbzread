@@ -146,15 +146,15 @@ func TestSettingsTabs(t *testing.T) {
 	}
 	d.shot("settings-keys-reading")
 	// With the mouse, a row shows its Add button once the pointer is on it.
-	d.click(700, 262)
+	d.click(600, 297)
 	if d.a.panel.asking != "" {
-		t.Error("Add was there without the pointer")
+		t.Error("clicking on the row itself asks for a key")
 	}
-	d.queue(mouse(pointer.Move, 0, 300, 262))
+	d.queue(mouse(pointer.Move, 0, 500, 297))
 	d.frame()
 	d.frame()
 	d.shot("settings-hover")
-	d.click(560, 262)
+	d.click(770, 297)
 	if d.a.panel.asking != keys.OnePage {
 		t.Errorf("asking for %q", d.a.panel.asking)
 	}
@@ -163,7 +163,7 @@ func TestSettingsTabs(t *testing.T) {
 	tab("around", lookTab)
 	d.chord(key.ModShift, key.NameTab)
 	tab("and back", keysTab)
-	d.click(230, 130)
+	d.tap(&d.a.panel.tabs[lookTab])
 	tab("click", lookTab)
 	if d.want("the library is as it was", viewLibrary, 0); d.a.source != -1 {
 		t.Error("Tab reached the library")
@@ -229,16 +229,16 @@ func TestKeySettings(t *testing.T) {
 	d.a.Configure(config, Schemes{}, nil)
 	d.settle()
 	d.press(",")
-	d.choose("Fit the page or its width", 1) // Add
+	d.choose("Fit the page or its width", 0) // Add
 	d.shot("settings-ask")
 	d.press("M")
 	if got := d.a.notice.text; got != "m was for: Next way to show pages" {
 		t.Errorf("message %q", got)
 	}
 	d.shot("settings-keys")
-	d.choose("Next way to show pages", 0) // It has no keys now, so this is Add.
+	d.choose("Next way to show pages", 0)
 	d.chord(key.ModCtrl, key.NameTab)
-	d.choose("Go back; in the library, quit", 0) // q
+	d.choose("Go back; in the library, quit", 2) // q, after both ways to add one
 	d.press(key.NameEscape, "Q")
 	if d.quit != 0 {
 		t.Error("q still quits")
@@ -273,7 +273,7 @@ func TestKeySettings(t *testing.T) {
 		t.Errorf("fit has %v", k)
 	}
 	d.press(",")
-	d.click(664, 96)
+	d.tap(&d.a.panel.reset)
 	if d.a.in.keys.Changed(keys.Fit) || d.a.in.keys.Changed(keys.NextIssue) || d.a.progress.View().Keys != nil {
 		t.Error("not reset")
 	}

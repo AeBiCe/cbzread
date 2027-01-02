@@ -173,7 +173,9 @@ func (f *ServerForm) Layout(gtx layout.Context) {
 		})
 	}
 	field := func(e *widget.Editor, hint string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions { return searchBar(gtx, f.th, e, hint, nil, gtx.Focused(e)) })
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return searchBar(gtx, f.th, e, hint, nil, colPanel, gtx.Focused(e))
+		})
 	}
 	row := func(buttons ...*button) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {

@@ -343,7 +343,7 @@ func (p *Picker) Layout(gtx layout.Context) {
 		})
 	}
 	bar := func(top bool, children ...layout.FlexChild) layout.FlexChild {
-		inset := layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}
+		inset := layout.Inset{Left: 20, Right: 20, Top: 6, Bottom: 6}
 		if top {
 			inset.Top = 12
 		}
@@ -359,7 +359,7 @@ func (p *Picker) Layout(gtx layout.Context) {
 		first = append(first, row(&p.places[i].button))
 	}
 	first = append(first, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-		return searchBar(gtx, p.th, &p.filter, "Filter, or type a path", iconSearch, typing)
+		return searchBar(gtx, p.th, &p.filter, "Filter, or type a path", iconSearch, colPanel, typing)
 	}))
 	p.open.label = "Add this folder"
 	if p.comics > 0 {
@@ -375,7 +375,7 @@ func (p *Picker) Layout(gtx layout.Context) {
 		bar(true, first...),
 		bar(false, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			l := material.Label(p.th, 14, ending(p.dir, 80))
-			l.Color, l.Font.Weight, l.MaxLines = colTitle, font.Bold, 1
+			l.Color, l.Font.Weight, l.MaxLines = colTitle, font.SemiBold, 1
 			return l.Layout(gtx)
 		})),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -404,7 +404,7 @@ func (p *Picker) Layout(gtx layout.Context) {
 			}
 			opened = p.grid.layout(gtx, p.th, len(p.shown), in, func(gtx layout.Context, i int) image.Rectangle {
 				p.item(gtx, p.all[p.shown[i]])
-				return image.Rectangle{}
+				return image.Rectangle{Max: gtx.Constraints.Max}.Inset(gtx.Dp(6))
 			})
 			return size
 		}),
@@ -462,17 +462,13 @@ func (p *Picker) message(gtx layout.Context, msg string) {
 // item draws a line of the list, with a small sign for a folder or a comic.
 func (p *Picker) item(gtx layout.Context, e pickable) {
 	size := gtx.Constraints.Max
-	x, mid, w := gtx.Dp(16), size.Y/2, gtx.Dp(18)
+	x, w := gtx.Dp(20), textDp(gtx, 18)
+	sign, color := iconPage, colDim
 	if e.folder {
-		h := gtx.Dp(13)
-		tab := image.Rect(x, mid-h/2-gtx.Dp(3), x+w/2, mid)
-		fillShape(gtx, corners(gtx, tab, 2).Op(gtx.Ops), colAccent)
-		fillShape(gtx, corners(gtx, image.Rect(x, mid-h/2, x+w, mid+h/2+gtx.Dp(1)), 2).Op(gtx.Ops), colAccent)
-	} else {
-		page := image.Rect(x+gtx.Dp(3), mid-gtx.Dp(9), x+gtx.Dp(15), mid+gtx.Dp(9))
-		fillShape(gtx, corners(gtx, page, 2).Op(gtx.Ops), colDim)
+		sign, color = iconFolder, colAccent
 	}
-	l := material.Label(p.th, 15, e.name)
+	sign(gtx, image.Rect(x, (size.Y-w)/2, x+w, (size.Y+w)/2), color)
+	l := material.Label(p.th, 14, e.name)
 	l.MaxLines = 1
 	area := image.Rect(x+w+gtx.Dp(12), 0, size.X-gtx.Dp(12), size.Y)
 	if area.Empty() {

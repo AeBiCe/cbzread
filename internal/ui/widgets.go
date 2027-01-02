@@ -64,6 +64,7 @@ type button struct {
 	plain   bool        // has no background; for what matters less
 	accent  bool        // has the accent color, but only in its text
 	fill    bool        // is as high as it is told to be
+	item    bool        // is one of a list, of which one is active
 	wide    bool        // is as wide as there is room
 	solid   bool        // is on top of a page, so it needs a background
 	hint    string      // a key, at the right edge
@@ -89,6 +90,8 @@ func (b *button) style() (unit.Sp, font.Weight, unit.Dp) {
 		return 13, font.Medium, 6
 	case b.quiet:
 		return 13, font.Medium, 10
+	case b.item:
+		return 14, font.Medium, 10
 	case b.primary:
 		return 14, font.SemiBold, 20
 	case b.accent || b.tab:
@@ -123,6 +126,8 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		fillShape(gtx, shape.Op(gtx.Ops), colAccentHover)
 	case b.primary:
 		fillShape(gtx, shape.Op(gtx.Ops), colAccent)
+	case b.item && b.active:
+		fillShape(gtx, shape.Op(gtx.Ops), colLine)
 	case !b.tab && (hovered || b.active):
 		fillShape(gtx, shape.Op(gtx.Ops), colHover)
 	case b.solid:
@@ -142,7 +147,9 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 		c = colOnAccent
 	case b.accent || b.plain:
 		c = colAccent
-	case b.icon == nil && !b.quiet:
+	case b.item && b.active:
+		c = colTitle
+	case b.icon == nil && !b.quiet && !b.item:
 		outline(gtx, area, 6, colChosen)
 	case !hovered && !b.active:
 		c = colDim
@@ -152,7 +159,7 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	pointer.CursorPointer.Add(gtx.Ops)
 	b.click.Add(gtx.Ops)
 	text, weight, side := b.style()
-	if b.wide {
+	if b.wide && !b.item {
 		side = 14
 	}
 	room, x := size.X-2*gtx.Dp(side), gtx.Dp(side)

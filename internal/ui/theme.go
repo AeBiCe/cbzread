@@ -154,7 +154,7 @@ func segment(gtx layout.Context, th *material.Theme, r image.Rectangle, label st
 
 // segments divides the room for n segments, and draws what is behind them.
 func segments(gtx layout.Context, r image.Rectangle, n int) []image.Rectangle {
-	fillShape(gtx, corners(gtx, r, 8).Op(gtx.Ops), colBg)
+	fillShape(gtx, corners(gtx, r, 8).Op(gtx.Ops), colWell)
 	r = r.Inset(gtx.Dp(2))
 	all := make([]image.Rectangle, n)
 	for i := range all {

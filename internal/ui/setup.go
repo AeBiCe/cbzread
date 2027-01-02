@@ -46,7 +46,7 @@ type library struct {
 func newLibrary() library {
 	return library{
 		gone: map[int]bool{}, addFolder: button{label: "Add a folder", primary: true},
-		addServer: button{label: "Add a server", primary: true}, without: button{label: "Go on without it"},
+		addServer: button{label: "Add a server"}, without: button{label: "Go on without it"},
 	}
 }
 
@@ -111,7 +111,7 @@ func (a *App) layoutEmpty(gtx layout.Context, typing bool) layout.Dimensions {
 		a.lib.addFolder.clicked = true
 		a.addFolder(a.host.AddFolder)
 	}
-	dims := a.failure(gtx, what, detail+"\n\nIf you prefer a file, both can also be listed in "+a.lib.ConfigPath, &a.lib.addFolder, &a.lib.addServer)
+	dims := a.welcome(gtx, what, detail+" You can add both.")
 	switch {
 	case a.lib.addFolder.clicked:
 		a.addFolder(a.host.AddFolder)
@@ -294,8 +294,8 @@ func (a *App) libraryRows() []settingsRow {
 		sorts = append(sorts, chip{label: label, active: a.sortBy() == settings.Sorts[i], do: func() { a.setSort(settings.Sorts[i]) }})
 	}
 	rows = append(rows,
-		settingsRow{title: "Order of the series", note: setNote(s.config.Sort != "", "For your folders"), chips: sorts},
-		settingsRow{title: "Only unread series", note: setNote(s.config.UnreadOnly != nil, ""), chips: onOff(a.unreadOnly(), a.setUnreadOnly)})
+		settingsRow{title: "Order of the series", note: setNote(s.config.Sort != "", "For your folders"), kind: choiceRow, chips: sorts},
+		onOff("Only unread series", setNote(s.config.UnreadOnly != nil, ""), a.unreadOnly(), a.setUnreadOnly))
 	if len(a.allTabs()) == 1 {
 		return rows
 	}
@@ -309,8 +309,8 @@ func (a *App) libraryRows() []settingsRow {
 		tabs = append(tabs, chip{label: label, active: !hidden, do: func() { a.hideTab(i, !hidden) }})
 	}
 	rows = append(rows,
-		settingsRow{title: "Start with", note: setNote(s.config.StartTab != "", ""), chips: starts},
-		settingsRow{title: "Tabs at the top", note: setNote(s.config.HiddenTabs != nil, "Select one to show or hide it"), chips: tabs})
+		settingsRow{title: "Start with", note: setNote(s.config.StartTab != "", ""), kind: choiceRow, chips: starts},
+		settingsRow{title: "Tabs at the top", note: setNote(s.config.HiddenTabs != nil, "Select one to show or hide it"), kind: pillRow, chips: tabs})
 	for _, t := range a.servers {
 		if !t.pinned() {
 			continue
@@ -435,7 +435,7 @@ func (a *App) schemeRows() []settingsRow {
 		}
 		title := fmt.Sprintf("%s – %s", strings.ToUpper(short[:1]), kind)
 		if rows[len(rows)-1].title != title {
-			rows = append(rows, settingsRow{title: title})
+			rows = append(rows, settingsRow{title: title, kind: pillRow})
 		}
 		row := &rows[len(rows)-1]
 		row.chips = append(row.chips, chip{label: short, active: a.prefs.Theme == name, do: func() {
