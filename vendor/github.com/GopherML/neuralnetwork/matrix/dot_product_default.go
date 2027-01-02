@@ -1,0 +1,8 @@
+//go:build purego || (!arm64 && !amd64)
+
+package matrix
+
+func dotProduct(left, right []float32) (sum float32) {
+	sum = dotProductPure(left, right)
+	return sum
+}

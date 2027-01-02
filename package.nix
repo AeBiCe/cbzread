@@ -12,6 +12,7 @@ buildGoModule {
       ./go.mod
       ./go.sum
       ./internal
+      ./vendor
       ./logo.png
       ./cbzread.desktop
       ./LICENSE
@@ -26,8 +27,7 @@ buildGoModule {
       ./link.go
     ];
   };
-  # After changing go.mod, set this to the hash that `nix build` reports.
-  vendorHash = "sha256-Yqi5hTkpWAjI3b5FceecLHq69pfL5hToITOtG7sQiDQ=";
+  vendorHash = null; # They are in vendor.
 
   # Wayland with OpenGL ES only.
   tags = [ "nox11" "novulkan" ] ++ lib.optional withBubbles "bubbles";

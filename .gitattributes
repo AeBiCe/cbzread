@@ -1,0 +1,2 @@
+# The dependencies, which go mod vendor puts there.
+/vendor/** linguist-vendored -diff

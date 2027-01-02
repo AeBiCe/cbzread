@@ -1,0 +1,1088 @@
+// Package f32 provides SIMD-accelerated operations on float32 slices.
+//
+// All functions automatically select the optimal implementation based on
+// runtime CPU feature detection. Functions gracefully fall back to pure Go
+// implementations on unsupported architectures.
+//
+// Thread Safety: All functions are safe for concurrent use.
+// Memory: All functions are zero-allocation (no heap allocations).
+package f32
+
+import "math"
+
+// DotProduct computes the dot product of two float32 slices.
+// Returns sum(a[i] * b[i]) for i in 0..min(len(a), len(b)).
+//
+// Uses AVX+FMA on AMD64 (8x float32), NEON on ARM64 (4x float32).
+func DotProduct(a, b []float32) float32 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	return dotProduct(a, b)
+}
+
+// DotProductUnsafe computes the dot product without empty-slice checks.
+// It skips the len==0 guard in [DotProduct] but is otherwise identical:
+// the underlying SIMD kernels and Go fallback clamp to min(len(a), len(b)) internally,
+// so mismatched lengths do not cause out-of-bounds access.
+//
+// PRECONDITIONS (caller must ensure):
+//   - len(a) > 0 && len(b) > 0
+func DotProductUnsafe(a, b []float32) float32 {
+	return dotProduct(a, b)
+}
+
+// WeightedSum returns the weighted sum Σ(weights[i]·src[i]).
+//
+// This is mathematically a dot product, so it reuses the dispatched dot-product
+// kernel (AVX+FMA on AMD64, NEON on ARM64). Processes min(len(weights), len(src))
+// elements; returns 0 if either slice is empty.
+func WeightedSum(weights, src []float32) float32 {
+	if len(weights) == 0 || len(src) == 0 {
+		return 0
+	}
+	return dotProduct(weights, src)
+}
+
+// SumOfSquares returns Σ(src[i]²), computed as the dot product of src with
+// itself so it shares the dispatched dot-product kernel. Returns 0 for an empty
+// slice.
+func SumOfSquares(src []float32) float32 {
+	if len(src) == 0 {
+		return 0
+	}
+	return dotProduct(src, src)
+}
+
+// Add computes element-wise addition: dst[i] = a[i] + b[i].
+func Add(dst, a, b []float32) {
+	n := minLen(len(dst), len(a), len(b))
+	if n == 0 {
+		return
+	}
+	add(dst[:n], a[:n], b[:n])
+}
+
+// Sub computes element-wise subtraction: dst[i] = a[i] - b[i].
+func Sub(dst, a, b []float32) {
+	n := minLen(len(dst), len(a), len(b))
+	if n == 0 {
+		return
+	}
+	sub(dst[:n], a[:n], b[:n])
+}
+
+// Mul computes element-wise multiplication: dst[i] = a[i] * b[i].
+func Mul(dst, a, b []float32) {
+	n := minLen(len(dst), len(a), len(b))
+	if n == 0 {
+		return
+	}
+	mul(dst[:n], a[:n], b[:n])
+}
+
+// Div computes element-wise division: dst[i] = a[i] / b[i].
+func Div(dst, a, b []float32) {
+	n := minLen(len(dst), len(a), len(b))
+	if n == 0 {
+		return
+	}
+	div(dst[:n], a[:n], b[:n])
+}
+
+// Scale multiplies each element by a scalar: dst[i] = a[i] * s.
+func Scale(dst, a []float32, s float32) {
+	n := min(len(a), len(dst))
+	if n == 0 {
+		return
+	}
+	scale(dst[:n], a[:n], s)
+}
+
+// AddScalar adds a scalar to each element: dst[i] = a[i] + s.
+func AddScalar(dst, a []float32, s float32) {
+	n := min(len(a), len(dst))
+	if n == 0 {
+		return
+	}
+	addScalar(dst[:n], a[:n], s)
+}
+
+// SubFromScalar computes dst[i] = s - a[i] (scalar minus vector).
+//
+// Composed from already-dispatched primitives ((s - a) == (-a) + s), so it is
+// vectorized on every supported CPU and falls back to pure Go otherwise.
+// Processes min(len(a), len(dst)) elements.
+func SubFromScalar(dst, a []float32, s float32) {
+	n := min(len(a), len(dst))
+	if n == 0 {
+		return
+	}
+	subFromScalar32(dst[:n], a[:n], s)
+}
+
+// Sum returns the sum of all elements.
+func Sum(a []float32) float32 {
+	if len(a) == 0 {
+		return 0
+	}
+	return sum(a)
+}
+
+// Min returns the minimum value in the slice.
+// Returns +Inf for empty slices.
+//
+// NaN handling: unlike [math.Min], this function does not propagate NaN.
+// If the input contains NaN values, the result is architecture-dependent.
+// Callers that require strict NaN semantics should filter NaN values first.
+func Min(a []float32) float32 {
+	if len(a) == 0 {
+		return posInf
+	}
+	return min32(a)
+}
+
+// Max returns the maximum value in the slice.
+// Returns -Inf for empty slices.
+//
+// NaN handling: unlike [math.Max], this function does not propagate NaN.
+// If the input contains NaN values, the result is architecture-dependent.
+// Callers that require strict NaN semantics should filter NaN values first.
+func Max(a []float32) float32 {
+	if len(a) == 0 {
+		return negInf
+	}
+	return max32(a)
+}
+
+// Abs computes element-wise absolute value: dst[i] = |a[i]|.
+func Abs(dst, a []float32) {
+	n := min(len(a), len(dst))
+	if n == 0 {
+		return
+	}
+	abs32(dst[:n], a[:n])
+}
+
+// Neg computes element-wise negation: dst[i] = -a[i].
+func Neg(dst, a []float32) {
+	n := min(len(a), len(dst))
+	if n == 0 {
+		return
+	}
+	neg32(dst[:n], a[:n])
+}
+
+// FMA computes fused multiply-add: dst[i] = a[i] * b[i] + c[i].
+func FMA(dst, a, b, c []float32) {
+	n := min(len(c), minLen(len(dst), len(a), len(b)))
+	if n == 0 {
+		return
+	}
+	fma32(dst[:n], a[:n], b[:n], c[:n])
+}
+
+// Clamp clamps each element to [min, max].
+func Clamp(dst, a []float32, minVal, maxVal float32) {
+	n := min(len(a), len(dst))
+	if n == 0 {
+		return
+	}
+	clamp32(dst[:n], a[:n], minVal, maxVal)
+}
+
+func minLen(a, b, c int) int {
+	if b < a {
+		a = b
+	}
+	if c < a {
+		a = c
+	}
+	return a
+}
+
+// DotProductBatch computes multiple dot products against the same vector.
+// results[i] = DotProduct(rows[i], vec) for each row.
+// This is more cache-efficient than calling DotProduct in a loop because
+// vec stays hot in L1 cache across all dot products.
+func DotProductBatch(results []float32, rows [][]float32, vec []float32) {
+	n := min(len(results), len(rows))
+	if n == 0 || len(vec) == 0 {
+		return
+	}
+	dotProductBatch32(results[:n], rows[:n], vec)
+}
+
+// DotProductIndexed computes dot products between query and selected rows in a
+// flat row-major base slice. For each processed row i:
+//
+//	dst[i] = dot(base[rowIDs[i]*dims : rowIDs[i]*dims+dims], query[:dims])
+//
+// The number of processed rows is min(len(dst), len(rowIDs)). Ragged inputs are
+// safe: if query is shorter than dims or a row extends past base, the dot uses
+// the available common prefix; out-of-range row IDs, non-positive dims, or an
+// empty query produce a zero score for that row. The function returns true when
+// at least one optimized platform SIMD batch kernel was used; false means the
+// per-row fallback handled the call.
+func DotProductIndexed(dst, base, query []float32, rowIDs []uint32, dims int) bool {
+	n := min(len(dst), len(rowIDs))
+	if n == 0 {
+		return false
+	}
+	return dotProductIndexed(dst[:n], base, query, rowIDs[:n], dims)
+}
+
+// DotProductStrided computes dot products between query and rowCount rows in a
+// flat base slice where row i starts at base[i*stride]. dims and stride are in
+// float32 elements, not bytes; use stride >= dims for non-overlapping rows.
+// The number of processed rows is
+// min(len(dst), rowCount). Ragged inputs are safe: if query is shorter than dims
+// or a row extends past base, the dot uses the available common prefix;
+// non-positive rowCount/dims/stride or an empty query produce zero scores for
+// processed rows. The function returns true when at least one optimized platform
+// SIMD batch kernel was used; false means the per-row fallback handled the call.
+func DotProductStrided(dst, base, query []float32, rowCount, dims, stride int) bool {
+	if rowCount <= 0 || len(dst) == 0 {
+		return false
+	}
+	n := min(len(dst), rowCount)
+	return dotProductStrided(dst[:n], base, query, n, dims, stride)
+}
+
+// ConvolveValid computes valid convolution of signal with kernel.
+// dst[i] = sum(signal[i+j] * kernel[j]) for j in 0..len(kernel)-1.
+// Output length is len(signal) - len(kernel) + 1.
+//
+// This is equivalent to applying a FIR filter without zero-padding.
+func ConvolveValid(dst, signal, kernel []float32) {
+	if len(kernel) == 0 || len(signal) < len(kernel) {
+		return
+	}
+	validLen := len(signal) - len(kernel) + 1
+	n := min(len(dst), validLen)
+	if n == 0 {
+		return
+	}
+	convolveValid32(dst[:n], signal, kernel)
+}
+
+// ConvolveDecimate computes a decimating (strided) valid convolution: it keeps
+// only every factor-th valid-convolution output, starting at phase.
+//
+//	dst[k] = sum_{i=0}^{len(kernel)-1} signal[phase + k*factor + i] * kernel[i]
+//
+// The kernel is applied as a plain dot product; pre-reverse it for true
+// convolution (matching DotProductUnsafe and ConvolveValid usage). factor must
+// be >= 1 (factor == 1 is valid convolution at every position) and phase must be
+// in [0, factor); factor < 1, phase < 0, or phase >= factor are treated as
+// no-ops. With factor == 1 and phase == 0 this is exactly ConvolveValid.
+//
+// The number of outputs is the count of strided positions whose full kernel
+// window fits in signal; ConvolveDecimate writes min(len(dst), that count) and
+// leaves the remainder of dst untouched. It allocates nothing and operates on
+// the caller-provided buffers.
+func ConvolveDecimate(dst, signal, kernel []float32, factor, phase int) {
+	kLen := len(kernel)
+	if kLen == 0 || factor < 1 || phase < 0 || phase >= factor {
+		return
+	}
+	span := len(signal) - kLen - phase
+	if span < 0 {
+		return
+	}
+	n := min(len(dst), span/factor+1)
+	if n == 0 {
+		return
+	}
+	convolveDecimate32(dst[:n], signal, kernel, factor, phase)
+}
+
+// AccumulateAdd adds src to dst starting at offset: dst[offset:offset+len(src)] += src.
+// This is a key primitive for overlap-add in FFT-based convolution.
+//
+// Panics if offset+len(src) > len(dst) or if offset < 0.
+func AccumulateAdd(dst, src []float32, offset int) {
+	if offset < 0 {
+		panic("simd: negative offset")
+	}
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	if offset+n > len(dst) {
+		panic("simd: offset+len(src) exceeds len(dst)")
+	}
+	accumulateAdd32(dst[offset:offset+n], src)
+}
+
+var (
+	posInf = float32(math.Inf(1))
+	negInf = float32(math.Inf(-1))
+)
+
+// Interleave2 interleaves two slices: dst[0]=a[0], dst[1]=b[0], dst[2]=a[1], dst[3]=b[1], ...
+// Processes min(len(a), len(b), len(dst)/2) pairs.
+// This is useful for converting separate channels to interleaved stereo audio.
+func Interleave2(dst, a, b []float32) {
+	n := min(len(dst)/interleave2Channels, min(len(a), len(b)))
+	if n == 0 {
+		return
+	}
+	interleave2_32(dst[:n*interleave2Channels], a[:n], b[:n])
+}
+
+// Deinterleave2 deinterleaves a slice: a[0]=src[0], b[0]=src[1], a[1]=src[2], b[1]=src[3], ...
+// Processes min(len(a), len(b), len(src)/2) pairs.
+// This is the inverse of Interleave2, useful for splitting stereo audio to channels.
+func Deinterleave2(a, b, src []float32) {
+	n := min(len(src)/interleave2Channels, min(len(a), len(b)))
+	if n == 0 {
+		return
+	}
+	deinterleave2_32(a[:n], b[:n], src[:n*interleave2Channels])
+}
+
+const interleave2Channels = 2
+
+// InterleaveN interleaves N planar streams into a single interleaved buffer:
+//
+//	dst[i*N + c] = srcs[c][i],   N = len(srcs)
+//
+// It is the N-stream generalization of Interleave2. N == 1 copies srcs[0] into
+// dst; N == 2 produces the same result as Interleave2. The number of frames
+// written is min(len(dst)/N, min over c of len(srcs[c])); dst beyond n*N and any
+// ragged source tails are left untouched. An empty srcs is a no-op.
+//
+// This is the planar -> interleaved direction for multichannel audio (for
+// example combining per-phase polyphase outputs into one stream). It allocates
+// nothing and operates on the caller-provided buffers.
+func InterleaveN(dst []float32, srcs [][]float32) {
+	nc := len(srcs)
+	if nc == 0 {
+		return
+	}
+	n := len(dst) / nc
+	for _, s := range srcs {
+		if len(s) < n {
+			n = len(s)
+		}
+	}
+	if n == 0 {
+		return
+	}
+	interleaveN32(dst, srcs, n)
+}
+
+// DeinterleaveN splits one interleaved buffer into N planar streams:
+//
+//	dsts[c][i] = src[i*N + c],   N = len(dsts)
+//
+// It is the inverse of InterleaveN and the N-stream generalization of
+// Deinterleave2. N == 1 copies src into dsts[0]; N == 2 produces the same result
+// as Deinterleave2. The number of frames written is min(len(src)/N, min over c
+// of len(dsts[c])); any ragged destination tails are left untouched. An empty
+// dsts is a no-op. It allocates nothing and operates on the caller-provided
+// buffers.
+func DeinterleaveN(dsts [][]float32, src []float32) {
+	nc := len(dsts)
+	if nc == 0 {
+		return
+	}
+	n := len(src) / nc
+	for _, d := range dsts {
+		if len(d) < n {
+			n = len(d)
+		}
+	}
+	if n == 0 {
+		return
+	}
+	deinterleaveN32(dsts, src, n)
+}
+
+// Sqrt computes element-wise square root: dst[i] = sqrt(a[i]).
+// Processes min(len(dst), len(a)) elements.
+func Sqrt(dst, a []float32) {
+	n := min(len(dst), len(a))
+	if n == 0 {
+		return
+	}
+	sqrt32(dst[:n], a[:n])
+}
+
+// Round rounds each element to the nearest integer, half away from zero:
+// dst[i] = round(src[i]). Processes min(len(dst), len(src)) elements.
+func Round(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	round32(dst[:n], src[:n])
+}
+
+// Reciprocal computes element-wise reciprocal: dst[i] = 1/a[i].
+// Processes min(len(dst), len(a)) elements.
+func Reciprocal(dst, a []float32) {
+	n := min(len(dst), len(a))
+	if n == 0 {
+		return
+	}
+	reciprocal32(dst[:n], a[:n])
+}
+
+// MinIdx returns the index of the minimum value in the slice.
+// Returns -1 for empty slices.
+func MinIdx(a []float32) int {
+	if len(a) == 0 {
+		return -1
+	}
+	return minIdx32(a)
+}
+
+// MaxIdx returns the index of the maximum value in the slice.
+// Returns -1 for empty slices.
+func MaxIdx(a []float32) int {
+	if len(a) == 0 {
+		return -1
+	}
+	return maxIdx32(a)
+}
+
+// AddScaled adds scaled values to dst: dst[i] += alpha * s[i].
+// This is the AXPY operation from BLAS Level 1.
+// Processes min(len(dst), len(s)) elements.
+func AddScaled(dst []float32, alpha float32, s []float32) {
+	n := min(len(dst), len(s))
+	if n == 0 {
+		return
+	}
+	addScaled32(dst[:n], alpha, s[:n])
+}
+
+// CumulativeSum computes the cumulative sum: dst[i] = sum(a[0:i+1]).
+// Processes min(len(dst), len(a)) elements.
+func CumulativeSum(dst, a []float32) {
+	n := min(len(dst), len(a))
+	if n == 0 {
+		return
+	}
+	cumulativeSum32(dst[:n], a[:n])
+}
+
+// Normalize normalizes a vector to unit length: dst = a / ||a||.
+// If the magnitude is zero or very small (< 1e-7), copies the input unchanged.
+// Processes min(len(dst), len(a)) elements.
+func Normalize(dst, a []float32) {
+	n := min(len(dst), len(a))
+	if n == 0 {
+		return
+	}
+
+	// Compute magnitude using dot product with itself
+	mag := float32(math.Sqrt(float64(DotProduct(a[:n], a[:n]))))
+
+	// Avoid division by zero (use float32-appropriate threshold)
+	if mag < normalizeMagnitudeThreshold32 {
+		copy(dst[:n], a[:n])
+		return
+	}
+
+	// Scale by 1/magnitude
+	Scale(dst[:n], a[:n], 1.0/mag)
+}
+
+// Mean computes the arithmetic mean of a slice.
+// Returns 0 for empty slices.
+func Mean(a []float32) float32 {
+	if len(a) == 0 {
+		return 0
+	}
+	return Sum(a) / float32(len(a))
+}
+
+// Variance computes the population variance of a slice.
+// Returns 0 for empty slices.
+func Variance(a []float32) float32 {
+	n := len(a)
+	if n == 0 {
+		return 0
+	}
+	mean := Mean(a)
+	return variance32(a, mean)
+}
+
+// StdDev computes the population standard deviation of a slice.
+// Returns 0 for empty slices.
+func StdDev(a []float32) float32 {
+	return float32(math.Sqrt(float64(Variance(a))))
+}
+
+// EuclideanDistance computes the Euclidean distance between two vectors.
+// Returns sqrt(sum((a[i] - b[i])^2)) for i in 0..min(len(a), len(b)).
+func EuclideanDistance(a, b []float32) float32 {
+	n := min(len(a), len(b))
+	if n == 0 {
+		return 0
+	}
+	return euclideanDistance32(a[:n], b[:n])
+}
+
+const normalizeMagnitudeThreshold32 = 1e-7
+
+// realFFTUnpackMinN is the minimum n required for RealFFTUnpack (need at least 2 bins).
+const realFFTUnpackMinN = 2
+
+// CubicInterpDot computes the fused cubic interpolation dot product:
+//
+//	Σ hist[i] * (a[i] + x*(b[i] + x*(c[i] + x*d[i])))
+//
+// This is the hot inner loop for polyphase resampling with cubic coefficient
+// interpolation. The polynomial a + x*(b + x*(c + x*d)) is evaluated using
+// Horner's method for numerical stability, then multiplied by hist and summed.
+//
+// Parameters:
+//   - hist: history buffer (signal samples)
+//   - a, b, c, d: cubic polynomial coefficient arrays
+//   - x: fractional phase, typically in [0, 1)
+//
+// All slices must have equal length. Returns 0 for empty slices.
+//
+// This fused operation is more efficient than 4 separate DotProduct calls
+// because it reads the hist array only once (37% less memory bandwidth).
+//
+// Uses AVX+FMA on AMD64, NEON on ARM64, with pure Go fallback.
+func CubicInterpDot(hist, a, b, c, d []float32, x float32) float32 {
+	n := minLen5(len(hist), len(a), len(b), len(c), len(d))
+	if n == 0 {
+		return 0
+	}
+	return cubicInterpDot32(hist[:n], a[:n], b[:n], c[:n], d[:n], x)
+}
+
+// CubicInterpDotUnsafe computes the fused cubic interpolation dot product
+// without length validation.
+//
+// PRECONDITIONS (caller must ensure):
+//   - len(hist) == len(a) == len(b) == len(c) == len(d)
+//   - len(hist) > 0
+//
+// Violating these preconditions results in undefined behavior.
+// Use CubicInterpDot for safe operation with automatic length handling.
+func CubicInterpDotUnsafe(hist, a, b, c, d []float32, x float32) float32 {
+	return cubicInterpDot32(hist, a, b, c, d, x)
+}
+
+func minLen5(a, b, c, d, e int) int {
+	return min(a, b, c, d, e)
+}
+
+// ConvolveValidMulti applies multiple kernels to the same signal.
+// dsts[k][i] = sum(signal[i+j] * kernels[k][j]) for each kernel k.
+// All kernels must have the same length.
+//
+// This is a convenience wrapper that calls ConvolveValid for each kernel.
+// For polyphase resampling with multiple filter phases, this provides
+// a clean API without additional overhead.
+//
+// Panics if kernels have different lengths or if dsts/kernels lengths don't match.
+func ConvolveValidMulti(dsts [][]float32, signal []float32, kernels [][]float32) {
+	numKernels := len(kernels)
+	if numKernels == 0 || len(dsts) < numKernels {
+		return
+	}
+
+	// Validate all kernels have the same length
+	kLen := len(kernels[0])
+	if kLen == 0 || len(signal) < kLen {
+		return
+	}
+	for i := 1; i < numKernels; i++ {
+		if len(kernels[i]) != kLen {
+			panic("simd: all kernels must have the same length")
+		}
+	}
+
+	validLen := len(signal) - kLen + 1
+
+	// Determine actual output length based on smallest dst
+	n := validLen
+	for i := range numKernels {
+		if len(dsts[i]) < n {
+			n = len(dsts[i])
+		}
+	}
+	if n <= 0 {
+		return
+	}
+
+	convolveValidMulti32(dsts, signal, kernels, n, kLen)
+}
+
+// Sigmoid computes the sigmoid activation function: dst[i] = 1 / (1 + e^(-src[i])).
+// This is commonly used as an activation function in neural networks.
+// Processes min(len(dst), len(src)) elements.
+//
+// Uses AVX+FMA on AMD64 (8x float32), NEON on ARM64 (4x float32).
+func Sigmoid(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	sigmoid32(dst[:n], src[:n])
+}
+
+// SigmoidInPlace computes the sigmoid activation function in-place: a[i] = 1 / (1 + e^(-a[i])).
+// This is commonly used as an activation function in neural networks.
+//
+// Uses AVX+FMA on AMD64 (8x float32), NEON on ARM64 (4x float32).
+func SigmoidInPlace(a []float32) {
+	if len(a) == 0 {
+		return
+	}
+	sigmoid32(a, a)
+}
+
+// ReLU computes the Rectified Linear Unit: dst[i] = max(0, src[i]).
+// This is commonly used as an activation function in neural networks.
+// Processes min(len(dst), len(src)) elements.
+//
+// Uses AVX on AMD64 (8x float32), NEON on ARM64 (4x float32).
+func ReLU(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	relu32(dst[:n], src[:n])
+}
+
+// ReLUInPlace computes ReLU in-place: a[i] = max(0, a[i]).
+func ReLUInPlace(a []float32) {
+	if len(a) == 0 {
+		return
+	}
+	relu32(a, a)
+}
+
+// ClampScale performs fused clamp and scale: dst[i] = (clamp(src[i], min, max) - min) * scale.
+// This is useful for normalizing data to a specific range.
+// Processes min(len(dst), len(src)) elements.
+//
+// Uses AVX on AMD64 (8x float32), NEON on ARM64 (4x float32).
+func ClampScale(dst, src []float32, minVal, maxVal, scale float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	clampScale32(dst[:n], src[:n], minVal, maxVal, scale)
+}
+
+// Tanh computes the hyperbolic tangent: dst[i] = tanh(src[i]).
+// Uses fast approximation: tanh(x) ≈ x / (1 + |x|) for |x| < 1, sign(x) for |x| >= 2.5, polynomial otherwise.
+// Processes min(len(dst), len(src)) elements.
+//
+// Uses AVX on AMD64 (8x float32), NEON on ARM64 (4x float32).
+func Tanh(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	tanh32(dst[:n], src[:n])
+}
+
+// TanhInPlace computes tanh in-place: a[i] = tanh(a[i]).
+func TanhInPlace(a []float32) {
+	if len(a) == 0 {
+		return
+	}
+	tanh32(a, a)
+}
+
+// Exp computes the exponential function: dst[i] = e^src[i].
+// Processes min(len(dst), len(src)) elements.
+//
+// The SIMD paths use range reduction plus a degree-5 polynomial, giving a
+// maximum relative error of about 7e-6. Inputs are clamped to [-88, 88] so
+// results stay finite (exp(88) is near MaxFloat32); inputs below about -88
+// underflow to 0. This matches the pure-Go fallback's clamping.
+//
+// Uses AVX2 on AMD64 (8x float32), NEON on ARM64 (4x float32), and falls
+// back to math.Exp otherwise.
+func Exp(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	exp32(dst[:n], src[:n])
+}
+
+// ExpInPlace computes exp in-place: a[i] = e^a[i].
+func ExpInPlace(a []float32) {
+	if len(a) == 0 {
+		return
+	}
+	exp32(a, a)
+}
+
+// Log computes the natural logarithm elementwise: dst[i] = ln(src[i]).
+// Processes min(len(dst), len(src)) elements. Edge cases match math.Log:
+// Log(0) = -Inf, Log(x < 0) = NaN, Log(+Inf) = +Inf, Log(NaN) = NaN.
+//
+// On AVX2+FMA and NEON hosts a vectorized kernel is used (Cephes logf
+// degree-8 minimax polynomial; worst-case relative error ~1.4e-7, about one
+// float32 ulp, including subnormal inputs). Elsewhere it falls back to the
+// float64-accurate Go path. Allocation-free and safe for concurrent use on
+// disjoint buffers.
+func Log(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	log32(dst[:n], src[:n])
+}
+
+// LogInPlace computes the natural logarithm in place: a[i] = ln(a[i]).
+func LogInPlace(a []float32) {
+	if len(a) == 0 {
+		return
+	}
+	log32(a, a)
+}
+
+// Log2 computes the base-2 logarithm elementwise: dst[i] = log2(src[i]).
+// Useful for log-frequency and octave math. Processes min(len(dst), len(src))
+// elements; edge cases match math.Log2.
+func Log2(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	log2_32(dst[:n], src[:n])
+}
+
+// Log10 computes the base-10 logarithm elementwise: dst[i] = log10(src[i]).
+// This is the building block for dB conversion (20*log10 for amplitude,
+// 10*log10 for power) and log-mel spectrograms. Processes
+// min(len(dst), len(src)) elements; edge cases match math.Log10.
+func Log10(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	log10_32(dst[:n], src[:n])
+}
+
+// Pow raises each element to a scalar power: dst[i] = src[i]**exp. The scalar
+// exponent is the common DSP case (for example the ^0.35 power-law compression
+// in PCEN). Processes min(len(dst), len(src)) elements; edge cases match
+// math.Pow (Pow(x, 0) = 1, Pow(negative, non-integer) = NaN, Pow(0, negative)
+// = +Inf).
+//
+// On AVX2+FMA and NEON hosts, slices whose elements are all positive and
+// finite are computed with a fused exp(exp*ln(x)) kernel (relative error
+// ~1.4e-5, mirroring the Exp core); overflow yields +Inf and underflow 0,
+// matching math.Pow. Slices containing non-positive, infinite, or NaN bases,
+// and calls with a zero or non-finite exponent, take the exact scalar path.
+// Allocation-free and safe for concurrent use on disjoint buffers.
+func Pow(dst, src []float32, exp float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	pow32(dst[:n], src[:n], exp)
+}
+
+// PowInPlace raises each element to a scalar power in place: a[i] = a[i]**exp.
+func PowInPlace(a []float32, exp float32) {
+	if len(a) == 0 {
+		return
+	}
+	pow32(a, a, exp)
+}
+
+// PowElem raises each base to its own exponent: dst[i] = base[i]**exp[i].
+// Processes min(len(dst), len(base), len(exp)) elements; edge cases match
+// math.Pow. The SIMD fast path and its fallback rules match Pow, with the
+// additional requirement that every exponent is finite.
+func PowElem(dst, base, exp []float32) {
+	n := min(len(dst), len(base), len(exp))
+	if n == 0 {
+		return
+	}
+	powElem32(dst[:n], base[:n], exp[:n])
+}
+
+// Int32ToFloat32Scale converts int32 samples to float32 and scales in one pass.
+// dst[i] = float32(src[i]) * scale
+//
+// This is optimized for audio processing where PCM samples need to be converted
+// to normalized floating-point. For example, 16-bit audio uses scale = 1.0/32768.0
+// and 32-bit audio uses scale = 1.0/2147483648.0.
+//
+// Processes min(len(dst), len(src)) elements.
+//
+// Uses AVX on AMD64 (8x int32), NEON on ARM64 (4x int32).
+func Int32ToFloat32Scale(dst []float32, src []int32, scale float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	int32ToFloat32Scale(dst[:n], src[:n], scale)
+}
+
+// Int32ToFloat32ScaleUnsafe converts int32 samples to float32 and scales without
+// length validation. This is a low-overhead variant for performance-critical code paths.
+//
+// PRECONDITIONS (caller must ensure):
+//   - len(dst) >= len(src)
+//   - len(src) > 0
+//
+// Violating these preconditions results in undefined behavior.
+// Use Int32ToFloat32Scale for safe operation with automatic length handling.
+func Int32ToFloat32ScaleUnsafe(dst []float32, src []int32, scale float32) {
+	// Slice dst to len(src) to ensure SIMD implementations don't read past src
+	int32ToFloat32Scale(dst[:len(src)], src, scale)
+}
+
+// Int16ToFloat32Scale converts int16 samples to float32 and scales in one pass.
+// dst[i] = float32(src[i]) * scale
+//
+// This fuses the 16-bit PCM audio boundary: 16-bit audio normalizes with
+// scale = 1.0/32768.0 to map [-32768, 32767] into [-1, 1). int16 values are
+// exactly representable in float32, so the only rounding is the multiply.
+//
+// Processes min(len(dst), len(src)) elements.
+//
+// Uses AVX2 on AMD64 (8x int16), NEON on ARM64 (4x int16).
+func Int16ToFloat32Scale(dst []float32, src []int16, scale float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	int16ToFloat32Scale(dst[:n], src[:n], scale)
+}
+
+// Int16ToFloat32ScaleUnsafe converts int16 samples to float32 and scales without
+// length validation. This is a low-overhead variant for performance-critical code paths.
+//
+// PRECONDITIONS (caller must ensure):
+//   - len(dst) >= len(src)
+//   - len(src) > 0
+//
+// Violating these preconditions results in undefined behavior.
+// Use Int16ToFloat32Scale for safe operation with automatic length handling.
+func Int16ToFloat32ScaleUnsafe(dst []float32, src []int16, scale float32) {
+	// Slice dst to len(src) to ensure SIMD implementations don't read past src
+	int16ToFloat32Scale(dst[:len(src)], src, scale)
+}
+
+// Float32ToInt16Scale scales float32 samples and converts to int16 PCM in one pass.
+// dst[i] = clamp(roundTiesToEven(src[i]*scale), -32768, 32767)
+//
+// This fuses the float -> 16-bit PCM boundary: normalized audio in [-1, 1] is
+// written back to 16-bit with scale = 32767.0. Behavior is fully specified and
+// identical on every architecture:
+//   - rounding is round-to-nearest, ties to even (one LSB tighter than the
+//     common truncating int16(f*scale) cast);
+//   - out-of-range values saturate to the int16 range rather than wrapping;
+//   - +Inf -> 32767, -Inf -> -32768, NaN -> 0.
+//
+// Processes min(len(dst), len(src)) elements.
+//
+// Uses AVX2 on AMD64 (8x float32), NEON on ARM64 (4x float32).
+func Float32ToInt16Scale(dst []int16, src []float32, scale float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	float32ToInt16Scale(dst[:n], src[:n], scale)
+}
+
+// Float32ToInt16ScaleUnsafe scales float32 samples and converts to int16 without
+// length validation. This is a low-overhead variant for performance-critical code paths.
+//
+// PRECONDITIONS (caller must ensure):
+//   - len(dst) >= len(src)
+//   - len(src) > 0
+//
+// Violating these preconditions results in undefined behavior.
+// Use Float32ToInt16Scale for safe operation with automatic length handling.
+func Float32ToInt16ScaleUnsafe(dst []int16, src []float32, scale float32) {
+	// Slice dst to len(src) to ensure SIMD implementations don't write past dst
+	float32ToInt16Scale(dst[:len(src)], src, scale)
+}
+
+// ============================================================================
+// SPLIT-FORMAT COMPLEX OPERATIONS
+// ============================================================================
+//
+// These functions operate on complex numbers stored in split format (separate
+// real and imaginary arrays) rather than interleaved format ([]complex64).
+// Split format is more SIMD-friendly because it allows direct vector loads
+// without shuffle/deinterleave operations.
+//
+// Use these for FFT implementations and other DSP pipelines where performance
+// is critical.
+
+// MulComplex computes element-wise complex multiplication using split arrays:
+//
+//	dstRe[i] = aRe[i]*bRe[i] - aIm[i]*bIm[i]
+//	dstIm[i] = aRe[i]*bIm[i] + aIm[i]*bRe[i]
+//
+// Processes min(len(dstRe), len(dstIm), len(aRe), len(aIm), len(bRe), len(bIm)) elements.
+//
+// This is the core operation for FFT-based convolution in frequency domain.
+// Split format allows direct SIMD loads without deinterleaving overhead.
+func MulComplex(dstRe, dstIm, aRe, aIm, bRe, bIm []float32) {
+	n := minLen6(len(dstRe), len(dstIm), len(aRe), len(aIm), len(bRe), len(bIm))
+	if n == 0 {
+		return
+	}
+	mulComplex32(dstRe[:n], dstIm[:n], aRe[:n], aIm[:n], bRe[:n], bIm[:n])
+}
+
+// MulConjComplex computes element-wise multiplication by conjugate using split arrays:
+//
+//	dstRe[i] = aRe[i]*bRe[i] + aIm[i]*bIm[i]
+//	dstIm[i] = aIm[i]*bRe[i] - aRe[i]*bIm[i]
+//
+// Processes min(len(dstRe), len(dstIm), len(aRe), len(aIm), len(bRe), len(bIm)) elements.
+//
+// This is used for cross-correlation in frequency domain.
+func MulConjComplex(dstRe, dstIm, aRe, aIm, bRe, bIm []float32) {
+	n := minLen6(len(dstRe), len(dstIm), len(aRe), len(aIm), len(bRe), len(bIm))
+	if n == 0 {
+		return
+	}
+	mulConjComplex32(dstRe[:n], dstIm[:n], aRe[:n], aIm[:n], bRe[:n], bIm[:n])
+}
+
+// AbsSqComplex computes element-wise magnitude squared using split arrays:
+//
+//	dst[i] = aRe[i]^2 + aIm[i]^2
+//
+// Processes min(len(dst), len(aRe), len(aIm)) elements.
+//
+// This is faster than computing the full magnitude (no sqrt) and is the
+// core operation for power spectrum computation in spectrograms.
+func AbsSqComplex(dst, aRe, aIm []float32) {
+	n := minLen(len(dst), len(aRe), len(aIm))
+	if n == 0 {
+		return
+	}
+	absSqComplex32(dst[:n], aRe[:n], aIm[:n])
+}
+
+func minLen6(a, b, c, d, e, f int) int {
+	return min(a, b, c, d, e, f)
+}
+
+// ButterflyComplex performs the FFT butterfly operation with twiddle factor multiply:
+//
+//	temp_re = lower_re[i]*tw_re[i] - lower_im[i]*tw_im[i]
+//	temp_im = lower_re[i]*tw_im[i] + lower_im[i]*tw_re[i]
+//	upper_re[i], lower_re[i] = upper_re[i]+temp_re, upper_re[i]-temp_re
+//	upper_im[i], lower_im[i] = upper_im[i]+temp_im, upper_im[i]-temp_im
+//
+// This fused operation avoids intermediate memory writes, keeping temp values
+// in registers for significant speedup in FFT inner loops.
+//
+// Processes min(len(upperRe), len(upperIm), len(lowerRe), len(lowerIm), len(twRe), len(twIm)) elements.
+// All slices are modified in-place: upper receives upper+temp, lower receives upper-temp.
+func ButterflyComplex(upperRe, upperIm, lowerRe, lowerIm, twRe, twIm []float32) {
+	n := minLen6(len(upperRe), len(upperIm), len(lowerRe), len(lowerIm), len(twRe), len(twIm))
+	if n == 0 {
+		return
+	}
+	butterflyComplex32(upperRe[:n], upperIm[:n], lowerRe[:n], lowerIm[:n], twRe[:n], twIm[:n])
+}
+
+// RealFFTUnpack performs the unpacking step of a real-valued FFT.
+//
+// Given Z = FFT(packed real data of size 2n), this computes the real FFT output X
+// for bins k = 1 to n-1. The formula for each bin is:
+//
+//	conj_z = conj(Z[n-k])
+//	even = 0.5 * (Z[k] + conj_z)
+//	diff = Z[k] - conj_z
+//	odd  = W[k] * (-0.5i) * diff
+//	X[k] = even + odd
+//
+// Expanding the complex arithmetic:
+//
+//	evenRe = 0.5 * (zRe[k] + zRe[n-k])
+//	evenIm = 0.5 * (zIm[k] - zIm[n-k])
+//	diffRe = zRe[k] - zRe[n-k]
+//	diffIm = zIm[k] + zIm[n-k]
+//	oddRe  = 0.5 * (twRe[k]*diffIm + twIm[k]*diffRe)
+//	oddIm  = 0.5 * (twIm[k]*diffIm - twRe[k]*diffRe)
+//	outRe[k] = evenRe + oddRe
+//	outIm[k] = evenIm + oddIm
+//
+// Parameters:
+//   - outRe, outIm: Output arrays, X[k] written to index k for k in [1, n-1]
+//   - zRe, zIm: Input Z array of length n
+//   - twRe, twIm: Twiddle factors W[k] at index k-1 (length n-1)
+//
+// The DC bin (k=0) and Nyquist bin (k=n) must be handled separately by the caller.
+// Typical real FFT post-processing:
+//
+//	X[0] = Z[0].real + Z[0].imag  (DC component)
+//	X[n] = Z[0].real - Z[0].imag  (Nyquist component)
+//
+// Uses AVX+FMA on AMD64, NEON on ARM64, with pure Go fallback.
+func RealFFTUnpack(outRe, outIm, zRe, zIm, twRe, twIm []float32) {
+	n := len(zRe)
+	if n < realFFTUnpackMinN {
+		return
+	}
+	// Validate slice lengths
+	if len(zIm) < n || len(outRe) < n || len(outIm) < n || len(twRe) < n-1 || len(twIm) < n-1 {
+		return
+	}
+	realFFTUnpack32(outRe, outIm, zRe, zIm, twRe, twIm, n)
+}
+
+// Reverse reverses a slice: dst[i] = src[len(src)-1-i].
+//
+// Processes min(len(dst), len(src)) elements. The result is stored
+// starting at dst[0].
+//
+// This operation is useful for:
+//   - Real FFT unpacking (reversing the mirrored half)
+//   - Signal processing algorithms requiring time reversal
+//   - General array manipulation
+//
+// In-place operation (dst == src) is supported.
+//
+// Uses AVX on AMD64 (8x float32), NEON on ARM64 (4x float32), with pure Go fallback.
+func Reverse(dst, src []float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	reverse32(dst[:n], src[:n])
+}
+
+// AddSub computes element-wise sum and difference simultaneously:
+//
+//	sumDst[i] = a[i] + b[i]
+//	diffDst[i] = a[i] - b[i]
+//
+// This fused operation loads a and b only once, improving cache efficiency
+// compared to calling Add and Sub separately.
+//
+// Processes min(len(sumDst), len(diffDst), len(a), len(b)) elements.
+//
+// Uses AVX on AMD64 (8x float32), NEON on ARM64 (4x float32), with pure Go fallback.
+func AddSub(sumDst, diffDst, a, b []float32) {
+	n := minLen4(len(sumDst), len(diffDst), len(a), len(b))
+	if n == 0 {
+		return
+	}
+	addSub32(sumDst[:n], diffDst[:n], a[:n], b[:n])
+}
+
+// minLen4 returns the minimum of four lengths.
+func minLen4(a, b, c, d int) int {
+	return min(min(a, b), min(c, d))
+}
