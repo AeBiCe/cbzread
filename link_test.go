@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -310,6 +311,15 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case asReader:
 		os.Exit(standIn())
+	case asPicker:
+		os.Exit(pickFor())
+	case asForm:
+		os.Exit(fillIn())
+	}
+	if log := os.Getenv(openedMark); log != "" && len(os.Args) > 1 && !strings.HasPrefix(os.Args[len(os.Args)-1], "-test.") {
+		// This is the window that openWindow starts.
+		os.WriteFile(log, []byte(strings.Join(os.Args[1:], "\n")), 0o600)
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -381,6 +391,10 @@ func standIn() int {
 	l, s, err := newLink(os.NewFile(3, "parent"), func(theme.Palette) {})
 	if err != nil {
 		return 101
+	}
+	if s.Wrong == "die" {
+		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		select {}
 	}
 	if dir, ok := strings.CutPrefix(s.Wrong, "files in "); ok {
 		if _, err := os.ReadDir(dir); err == nil {

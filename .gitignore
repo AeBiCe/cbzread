@@ -3,3 +3,4 @@
 .devenv*
 .direnv
 *.cbz
+coverage.out
