@@ -13,18 +13,10 @@ buildGoModule {
       ./go.sum
       ./internal
       ./vendor
-      ./logo.png
-      ./cbzread.desktop
+      ./packaging
       ./LICENSE
       ./THIRD_PARTY_LICENSES
       ./main.go
-      ./parent.go
-      ./reader.go
-      ./picker.go
-      ./downloads.go
-      ./files.go
-      ./server.go
-      ./link.go
     ];
   };
   vendorHash = null; # They are in vendor.
@@ -37,12 +29,12 @@ buildGoModule {
   buildInputs = [ wayland libxkbcommon libGL ];
 
   postInstall = ''
-    install -Dm644 cbzread.desktop -t $out/share/applications
+    install -Dm644 packaging/cbzread.desktop -t $out/share/applications
     install -Dm644 LICENSE THIRD_PARTY_LICENSES -t $out/share/licenses/cbzread
     for size in 48 64 128 256 512; do
       icons=$out/share/icons/hicolor/''${size}x$size/apps
       mkdir -p $icons
-      magick logo.png -resize ''${size}x$size -strip $icons/cbzread.png
+      magick packaging/logo.png -resize ''${size}x$size -strip $icons/cbzread.png
     done
   '';
 

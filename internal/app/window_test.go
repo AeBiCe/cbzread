@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"archive/zip"
@@ -31,7 +31,7 @@ import (
 // sway and wtype, which types what the user would. Without those they are skipped, unless
 // CBZREAD_TEST_WINDOWS is set, as it is where the tests have to run before a merge.
 //
-// With CBZREAD_TEST_COVER, the program writes there which code ran; see coverage.sh. That
+// With CBZREAD_TEST_COVER, the program writes there which code ran; see scripts/coverage.sh. That
 // only works without the sandbox.
 
 type desktop struct {
@@ -63,7 +63,7 @@ func newDesktop(t *testing.T) *desktop {
 	if d.cover != "" {
 		build = append(build, "-cover", "-coverpkg=cbzread/...")
 	}
-	if out, err := exec.Command("go", append(build, ".")...).CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", append(build, "../..")...).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 

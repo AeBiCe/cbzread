@@ -48,11 +48,11 @@ jobs:
           go vet -tags nox11,novulkan,bubbles ./...
 
       - name: Tests
-        run: go test -race -timeout 40m $(go list ./... | grep -v '^cbzread$')
+        run: go test -race -timeout 40m $(go list ./... | grep -v '^cbzread/internal/app$')
 
       # On their own, as they depend on time.
       - name: Tests with real windows
-        run: go test -count=1 .
+        run: go test -count=1 ./internal/app
 
       - name: Tests of the speech bubbles
         run: go test -tags nox11,novulkan,bubbles ./internal/bubbles

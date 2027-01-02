@@ -58,7 +58,7 @@ its own section. Point at its name to pin it, which gives it a tab of its own, o
 it from the library; the files stay. `p` does the former for the folder of the selected
 series. What you add there is kept in `~/.config/cbzread/added.json`, next to
 `config.json`. Only you can read that file, because the addresses of servers are in it.
-cbzread starts again after adding a server, because its [sandbox](../SECURITY.md) cannot
+cbzread starts again after adding a server, because its [sandbox](SECURITY.md) cannot
 be opened up while it runs. It does not accept a folder that has its own settings in it,
 such as your whole home folder.
 

@@ -3,13 +3,13 @@
 ## Tests
 
     nix develop .#test
-    go test ./...     # everything
-    ./coverage.sh     # and how much of the code that reaches
+    go test ./...       # everything
+    scripts/coverage.sh # and how much of the code that reaches
 
-`window_test.go` starts the real program in its sandbox, in windows that nobody sees, and
-types what a user would. It needs `sway` and `wtype`, which are in that shell. Elsewhere
-it is skipped without them. To see what is on the screen, set `CBZREAD_SHOTS` to a folder;
-that needs `grim`.
+`internal/app/window_test.go` starts the real program in its sandbox, in windows that
+nobody sees, and types what a user would. It needs `sway` and `wtype`, which are in that
+shell. Elsewhere it is skipped without them. To see what is on the screen, set
+`CBZREAD_SHOTS` to a folder; that needs `grim`.
 
 GitHub runs all of it for every pull request, with the race detector, and builds both Nix
 packages; see [tests.yml](../.github/workflows/tests.yml).

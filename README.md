@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="" width="160">
+  <img src="packaging/logo.png" alt="" width="160">
 </p>
 
 <h1 align="center">cbzread</h1>
@@ -12,7 +12,7 @@
 - **Your way of reading.** One page, two pages or webtoon, with Vim keys or the mouse.
 - **Your colors.** Follows [tinty](https://github.com/tinted-theming/tinty), or uses
   any base16 or base24 scheme.
-- **Safe with files you do not trust.** Comics are opened in a [sandbox](SECURITY.md).
+- **Safe with files you do not trust.** Comics are opened in a [sandbox](docs/SECURITY.md).
 - **Speech bubbles, enlarged** one at a time. Optional and
   [experimental](docs/speech-bubbles.md).
 
@@ -40,7 +40,7 @@ also be in `~/.config/cbzread/config.json`:
 The address of a server has your key in it, so run `chmod 600` on that file.
 
 More about [settings and themes](docs/settings.md), [keys](docs/keys.md) and
-[servers](docs/servers.md). Ideas for later are in the [roadmap](ROADMAP.md).
+[servers](docs/servers.md). Ideas for later are in the [roadmap](docs/ROADMAP.md).
 
 ## License
 
