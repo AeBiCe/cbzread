@@ -241,7 +241,11 @@ func (d *driver) chooseItem(label string) {
 			return
 		}
 	}
-	d.t.Fatalf("there is no %q in the menu", label)
+	var all []string
+	for _, it := range items {
+		all = append(all, it.label)
+	}
+	d.t.Fatalf("there is no %q in the menu: %q", label, all)
 }
 
 // typeText sends text the way a window does: a key press, then the text.

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -9,6 +10,7 @@ import (
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,15 +21,21 @@ import (
 
 	"cbzread/internal/opds"
 	"cbzread/internal/pix"
+	"cbzread/internal/settings"
 )
 
 // fakeKavita behaves like Kavita's OPDS server where it matters here.
 type fakeKavita struct {
-	alone  int           // the series with a single issue
-	refuse bool          // downloads
-	slow   chan struct{} // if set, downloads stop half way until it is closed
-	broken int           // the chapter whose file is no comic
-	bought bool          // comics can only be downloaded, not streamed
+	alone   int           // the series with a single issue
+	refuse  bool          // downloads
+	slow    chan struct{} // if set, downloads stop half way until it is closed
+	broken  int           // the chapter whose file is no comic
+	bought  bool          // comics can only be downloaded, not streamed
+	parts   bool          // the issues of a series come one at a time
+	hold    chan struct{} // if set, parts after the first wait until it is closed
+	partial bool          // lists leave things out
+	plain   bool          // it does not keep the progress
+	mixed   bool          // the list to continue with has comics, not series
 	*httptest.Server
 	mu       sync.Mutex
 	progress map[int]int // pages read by chapter, as Kavita counts
@@ -59,7 +67,11 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	k.mu.Unlock()
 	if wait != nil {
-		<-wait
+		select {
+		case <-wait:
+		case <-r.Context().Done():
+			return
+		}
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -70,6 +82,14 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	num := func(name string) int { n, _ := strconv.Atoi(q.Get(name)); return n }
 	path := strings.TrimPrefix(r.URL.Path, "/api/opds/SECRETKEY")
+	if hold := k.hold; hold != nil && q.Get("part") != "" {
+		k.mu.Unlock()
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+		}
+		k.mu.Lock()
+	}
 	k.fetched[path]++
 	folder := func(title, summary, href, cover string) string {
 		if cover != "" {
@@ -104,6 +124,12 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					all = append(all, folder(fmt.Sprintf("Series %d", id), "Format: Archive", fmt.Sprintf("series/%d", id), fmt.Sprintf("series-cover?seriesId=%d", id)))
 					break
 				}
+			}
+		}
+		if k.mixed {
+			all = nil
+			for chapter, n := range k.progress {
+				all = append(all, fmt.Sprintf(`<entry><title>Issue %d</title><link rel="http://vaemendis.net/opds-pse/stream" type="image/jpeg" p:count="%d" p:lastRead="%d" href="/api/opds/SECRETKEY/image?libraryId=1&amp;seriesId=1&amp;volumeId=1&amp;chapterId=%d&amp;pageNumber={pageNumber}"/></entry>`, chapter, pagesPerIssue, n, chapter))
 			}
 		}
 		feed("On Deck", all...)
@@ -160,7 +186,30 @@ func (k *fakeKavita) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				<link rel="%s" type="image/jpeg" p:count="%d" %s href="/api/opds/SECRETKEY/image?libraryId=1&amp;seriesId=%d&amp;volumeId=1&amp;chapterId=%d&amp;pageNumber={pageNumber}"/></entry>`,
 				i+1, i+1, chapter, i+1, id, chapter, i+1, map[bool]string{true: "none", false: "http://vaemendis.net/opds-pse/stream"}[k.bought], pagesPerIssue, read, id, chapter))
 		}
+		if part := num("part"); k.parts && part < len(all) {
+			next := fmt.Sprintf(`<link rel="next" type="application/atom+xml" href="/api/opds/SECRETKEY/series/%d?part=%d"/>`, id, part+1)
+			if all = all[part : part+1]; part < 2 {
+				all = append(all, next)
+			}
+		}
+		if k.partial {
+			for i := range all {
+				_, rest, _ := strings.Cut(all[i], "</summary>")
+				all[i] = fmt.Sprintf(`<entry><title>Issue #%d</title><link rel="alternate" type="application/atom+xml;type=entry" href="/api/opds/SECRETKEY/entry/%d"/>%s`, i+1, id*10+i, rest)
+			}
+		}
+		for i := range all {
+			if k.plain {
+				all[i] = strings.Replace(all[i], "/image?libraryId=1&amp;seriesId", "/plain?id", 1)
+			}
+		}
 		feed("Series - Storyline", all...)
+	case strings.HasPrefix(path, "/entry/"):
+		chapter, _ := strconv.Atoi(strings.TrimPrefix(path, "/entry/"))
+		fmt.Fprintf(w, `<entry xmlns="http://www.w3.org/2005/Atom" xmlns:p="http://vaemendis.net/opds-pse/ns"><title>Issue</title><summary>All about it.</summary>
+			<link rel="http://vaemendis.net/opds-pse/stream" type="image/jpeg" p:count="%d" href="/api/opds/SECRETKEY/image?libraryId=1&amp;seriesId=1&amp;volumeId=1&amp;chapterId=%d&amp;pageNumber={pageNumber}"/></entry>`, pagesPerIssue, chapter)
+	case path == "/plain":
+		picture(num("pageNumber"), image.Pt(400, 615))
 	case path == "/image":
 		n := num("pageNumber")
 		if q.Get("saveProgress") != "false" {
@@ -680,4 +729,252 @@ func TestSeriesOfOne(t *testing.T) {
 	}
 	d.press(key.NameLeftArrow, key.NameReturn)
 	d.want("a series of more", viewServer, 0)
+}
+
+func TestServerCannotBeOpened(t *testing.T) {
+	d := newDriver(t, makeLibrary(t))
+	k := newKavita(t)
+	down := true
+	src := k.source()
+	d.a.SetSources([]Source{{Name: "K", Open: func() (*opds.Client, error) {
+		if down {
+			return nil, errors.New("the command failed")
+		}
+		return src.Open()
+	}}}, true, true)
+	d.settle()
+	d.press(key.NameTab)
+	if d.a.servers[0].err == nil {
+		t.Fatal("no error")
+	}
+	d.shot("server-not-opened")
+	d.press(key.NameF10)
+	d.press(key.NameEscape)
+	down = false
+	d.tap(&d.a.retry)
+	if d.a.servers[0].err != nil || len(d.top().entries) != 3 {
+		t.Errorf("after trying again: %v", d.a.servers[0].err)
+	}
+}
+
+// The tab to start with comes from the settings, and both those and the hidden tabs can
+// name one that is not there.
+func TestStartTab(t *testing.T) {
+	k := newKavita(t)
+	start := func(c settings.Settings) *driver {
+		d := newDriver(t, t.TempDir())
+		d.a.Configure(c, Schemes{}, nil)
+		d.a.SetSources([]Source{k.source()}, true, true)
+		d.settle()
+		return d
+	}
+	if d := start(settings.Settings{StartTab: "Kavita"}); d.a.source != 0 || len(d.a.problems) != 0 {
+		t.Errorf("source %d, %v", d.a.source, d.a.problems)
+	}
+	if d := start(settings.Settings{StartTab: "Komga", HiddenTabs: []string{"Codex"}}); d.a.source != -1 || len(d.a.problems) != 2 {
+		t.Errorf("source %d, %v", d.a.source, d.a.problems)
+	}
+	// One that is hidden is not shown at first.
+	if d := start(settings.Settings{HiddenTabs: []string{"local"}}); d.a.source != 0 {
+		t.Errorf("source %d, want the only one that is not hidden", d.a.source)
+	}
+}
+
+func TestPinAgain(t *testing.T) {
+	k := newKavita(t)
+	d := openKavita(t, k)
+	s := d.a.servers[0]
+	d.a.togglePin(s, nil) // Nothing is open.
+	d.press(key.NameEnd, key.NameReturn)
+	f := d.top()
+	d.tap(&d.a.pin)
+	if len(d.a.servers) != 2 {
+		t.Fatalf("%d tabs", len(d.a.servers))
+	}
+	// Hidden, unpinned and pinned again, it is there.
+	d.a.hideTab(1, true)
+	d.press("P")
+	if len(d.a.servers) != 1 {
+		t.Fatal("still pinned")
+	}
+	d.a.notice.do()
+	d.settle()
+	if len(d.a.servers) != 2 || len(d.a.progress.View().Pins) != 1 {
+		t.Error("not pinned again")
+	}
+	d.press("P", "P")
+	if at, ok := d.a.findTab("All Libraries"); !ok || d.a.isHidden(at) {
+		t.Error("the tab is hidden")
+	}
+	// The same one twice, or one of another server, is no tab.
+	d.a.addPin(d.a.servers[1].pin)
+	d.a.addPin(settings.Pin{Server: "Other", Title: "x", Page: "/x"})
+	if len(d.a.servers) != 2 {
+		t.Errorf("%d tabs", len(d.a.servers))
+	}
+	// Those of the config file come back.
+	d.a.prefs.config.Pins = []settings.Pin{d.a.servers[1].pin}
+	d.a.togglePin(s, f)
+	if len(d.a.servers) != 1 || !strings.Contains(d.a.notice.text, "config.json") {
+		t.Errorf("%d tabs, %q", len(d.a.servers), d.a.notice.text)
+	}
+}
+
+// What the server sends in parts can fail, and be marked as a whole.
+func TestServerParts(t *testing.T) {
+	k := newKavita(t)
+	k.parts = true
+	d := openKavita(t, k)
+	d.steps(key.NameEnd, key.NameReturn)
+	hold := make(chan struct{})
+	k.mu.Lock()
+	k.hold = hold
+	k.mu.Unlock()
+	d.press0(key.NameReturn)
+	d.firstPart()
+	f := d.top()
+	if got := d.a.folderStatus(f); got != "Loading more…" {
+		t.Errorf("status %q", got)
+	}
+	d.queue(key.Event{Name: "U", Modifiers: key.ModShift, State: key.Press})
+	d.frame()
+	if got := d.a.folderStatus(f); got != "Loading the whole list…" {
+		t.Errorf("status %q", got)
+	}
+	close(hold)
+	d.settle()
+	for i := range 3 {
+		k.want(t, "all of them", d, 10+i, pagesPerIssue)
+	}
+	d.shot("server-parts")
+
+	f.loaded, f.next, f.err = true, "", errors.New("no")
+	if got := d.a.folderStatus(f); got != "Cannot load the rest" {
+		t.Errorf("status %q", got)
+	}
+	f.err, f.next = nil, "/more"
+	if got := d.a.folderStatus(f); got != "3 issues so far" {
+		t.Errorf("status %q", got)
+	}
+}
+
+// Marking has nothing to do for comics that are as they should be.
+func TestMarkTwice(t *testing.T) {
+	k := newKavita(t)
+	d := openKavita(t, k)
+	d.steps(key.NameEnd, key.NameReturn, key.NameReturn)
+	s, f := d.a.servers[0], d.top()
+	d.a.markRemote(s, f, false, 0, 1, 2)
+	if d.a.notice.text != "" || s.saves != 0 {
+		t.Errorf("notice %q, saved %d", d.a.notice.text, s.saves)
+	}
+	// Keys that are about the selection first show it.
+	byKeys = false
+	d.press("U")
+	if !byKeys || f.entries[0].Finished {
+		t.Error("marked something that was not shown to be selected")
+	}
+	d.press("C")
+	d.want("continue", viewReader, 0)
+}
+
+// Other servers do not keep the progress, so that stays on this computer.
+func TestProgressOfOtherServers(t *testing.T) {
+	k := newKavita(t)
+	k.plain = true
+	d := openKavita(t, k)
+	d.steps(key.NameEnd, key.NameReturn, key.NameReturn, key.NameHome, key.NameReturn, key.NameReturn, key.NameRightArrow, key.NameRightArrow, "Q", "Q")
+	f := d.top()
+	if f.entries[0].Tracks() {
+		t.Fatal("the server keeps the progress")
+	}
+	if page, ok := d.a.progress.Page(f.entries[0].ID()); !ok || page != 2 {
+		t.Errorf("page %d, %v", page, ok)
+	}
+	d.press("R")
+	if e := d.top().entries[0]; e.Page != 2 || e.Finished {
+		t.Errorf("after loading again: page %d", e.Page)
+	}
+	d.press(key.NameHome, "U")
+	d.press("R")
+	if !d.top().entries[0].Finished {
+		t.Error("not marked")
+	}
+	d.press(key.NameHome, "U")
+	if _, ok := d.a.progress.Page(f.entries[0].ID()); ok {
+		t.Error("still marked")
+	}
+}
+
+func TestServerMenu(t *testing.T) {
+	k := newKavita(t)
+	k.extra = `<link rel="http://opds-spec.org/sort/new" type="application/atom+xml" href="/api/opds/SECRETKEY/series?query=new"/>
+		<link xmlns:o="http://opds-spec.org/2010/catalog" xmlns:t="http://purl.org/syndication/thread/1.0" rel="http://opds-spec.org/facet" href="/api/opds/SECRETKEY/series?query=date" title="By date" t:count="7"/>`
+	d := openKavita(t, k)
+	d.press(key.NameEnd, key.NameReturn)
+	d.size = image.Pt(130, 700) // There is no room for the buttons.
+	d.settle()
+	item := func(label string) {
+		t.Helper()
+		d.press(key.NameF10)
+		d.chooseItem(label)
+	}
+	fetched := k.fetched["/libraries"]
+	item("Load again")
+	if k.fetched["/libraries"] == fetched {
+		t.Error("not loaded again")
+	}
+	item("Pin as a tab")
+	if len(d.a.servers) != 2 {
+		t.Error("not pinned")
+	}
+	item("Unpin")
+	if len(d.a.servers) != 1 {
+		t.Error("not unpinned")
+	}
+	item("Filter, order and other lists")
+	var labels []string
+	for _, it := range d.a.popup.items() {
+		labels = append(labels, it.label)
+	}
+	if want := []string{"Show", "By date (7)", "Also on this server", "New"}; !slices.Equal(labels, want) {
+		t.Errorf("the menu has %q", labels)
+	}
+	d.chooseItem("New")
+	if d.top().title != "New" {
+		t.Errorf("opened %q", d.top().title)
+	}
+	d.a.show(-1)
+	if d.a.facetMenu() != nil {
+		t.Error("the library has lists of a server")
+	}
+}
+
+// Servers can have lists of comics without series.
+func TestServerTiles(t *testing.T) {
+	k := newKavita(t)
+	k.mixed = true
+	k.elsewhere(31, 5)
+	d := openKavita(t, k)
+	s := d.a.servers[0]
+	if len(s.resume.entries) != 1 || s.resume.entries[0].Stream == "" {
+		t.Fatalf("to continue: %+v", s.resume.entries)
+	}
+	d.shot("server-continue-comic")
+	if tiles := d.a.serverTiles(s); tiles[0].sub != "Page 6 of 12" || tiles[0].part != 0.5 {
+		t.Errorf("%+v", tiles[0])
+	}
+	d.press("C")
+	d.want("goes on", viewReader, 5)
+}
+
+// firstPart waits for the first part of a folder, while the next one is being loaded.
+func (d *driver) firstPart() {
+	d.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !d.top().loaded || !d.top().loading; d.frame() {
+		if time.Now().After(deadline) {
+			d.t.Fatal("the first part never came")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

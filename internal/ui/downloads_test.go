@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+
+	"cbzread/internal/comic"
+	"cbzread/internal/opds"
 )
 
 // issueFile is what the fake server sends for a chapter.
@@ -331,4 +334,211 @@ func TestAskDownloadFolder(t *testing.T) {
 	if d.a.askDownloads() {
 		t.Error("it cannot be turned off")
 	}
+}
+
+func TestPickDownloadsInSettings(t *testing.T) {
+	d, v := openWithDownloads(t, newKavita(t), false)
+	d.press(",")
+	d.choose("Default location", 0)
+	if v.picks != 1 || d.a.lib.Downloads != v.dir || !slices.Contains(d.a.roots, v.dir) {
+		t.Errorf("picked %d times, %q", v.picks, d.a.lib.Downloads)
+	}
+	d.choose("Default location", 0)
+	if v.picks != 2 {
+		t.Error("it cannot be changed")
+	}
+	d.a.lib.FixedDownloads = true
+	if r := d.a.downloadRows()[0]; len(r.chips) != 0 || !strings.Contains(r.note, "config.json") {
+		t.Errorf("can be changed although it is in the config file: %+v", r)
+	}
+	// The folder cannot be used.
+	d.a.host.PickDownloads = func() (Added, error) { return Added{}, errors.New("it is read-only") }
+	d.a.pickDownloads(func() { t.Error("went on") })
+	d.a.pickDownloads(func() { t.Error("two windows at once") })
+	d.settle()
+	if d.a.notice.text != "It is read-only" {
+		t.Errorf("notice %q", d.a.notice.text)
+	}
+	// Without the other process there is nothing to ask.
+	d.a.host.NewDownload = nil
+	e := d.top().entries[0]
+	d.a.download(d.a.servers[0], "", e)
+	d.a.toggleDownload(d.a.servers[0], "", e)
+	if len(d.a.downloads.queue) != 0 || d.a.downloadLabel(e) != "" || d.a.downloadAllLabel(d.top()) != "" {
+		t.Error("offers to download")
+	}
+}
+
+// What was downloaded is known after the program starts again.
+func TestDownloadedIsRemembered(t *testing.T) {
+	k := newKavita(t)
+	d, v := openWithDownloads(t, k, true)
+	d.press(key.NameHome)
+	d.press("D")
+	if len(v.kept) != 1 {
+		t.Fatalf("saved %q", v.kept)
+	}
+	e := d.top().entries[0]
+	d.a.downloads.files = nil // As after a start.
+	if d.a.localCopy(e) == "" {
+		t.Error("forgotten")
+	}
+	// The key shows it, and in the reader only says so.
+	d.a.openRemote(d.a.servers[0], d.top(), 0)
+	d.a.readOn()
+	d.settle()
+	d.press("D")
+	if d.want("still reading", viewReader, 0); d.a.notice.text != "You have downloaded this one" {
+		t.Errorf("notice %q", d.a.notice.text)
+	}
+	d.press("N", "D")
+	if len(v.kept) != 2 {
+		t.Errorf("saved %q", v.kept)
+	}
+	d.steps("Q", "Q", key.NameHome, "D")
+	if d.a.source != -1 || d.a.view != viewComic {
+		t.Errorf("source %d, view %d", d.a.source, d.a.view)
+	}
+	// This window may show something else.
+	d.a.showLocal(func(comic.Entry) bool { return false })
+	if !strings.Contains(d.a.notice.text, "does not show") {
+		t.Errorf("notice %q", d.a.notice.text)
+	}
+}
+
+// A single key press stops a download again, and one that is done stays.
+func TestStopOneDownload(t *testing.T) {
+	k := newKavita(t)
+	k.slow = make(chan struct{})
+	d, v := openWithDownloads(t, k, true)
+	f := d.top()
+	d.press0(key.NameHome, "D", key.NameRightArrow, "D")
+	if len(d.a.downloads.queue) != 2 {
+		t.Fatalf("%d in the queue", len(d.a.downloads.queue))
+	}
+	d.press0("D")
+	if len(d.a.downloads.queue) != 1 || d.a.jobOf(f.entries[1]) != nil {
+		t.Error("the second one is still waiting")
+	}
+	close(k.slow)
+	d.settle()
+	if len(v.kept) != 1 || !strings.Contains(d.a.notice.text, "1 of 2 are in "+v.dir) {
+		t.Errorf("saved %q, %q", v.kept, d.a.notice.text)
+	}
+	// Keys without a selection on screen first show it.
+	byKeys = false
+	d.press(key.NameHome)
+	byKeys = false
+	d.press("D")
+	if !byKeys || d.a.source != 0 {
+		t.Error("the key did more than show the selection")
+	}
+	d.a.downloadSelected(d.a.servers[0], nil)
+}
+
+func TestCannotStream(t *testing.T) {
+	k := newKavita(t)
+	k.bought = true
+	k.slow = make(chan struct{})
+	d, _ := openWithDownloads(t, k, true)
+	d.press0(key.NameHome, "D", key.NameReturn)
+	if got := d.a.notice.text; !strings.HasPrefix(got, "Downloading") {
+		t.Errorf("while it downloads: %q", got)
+	}
+	close(k.slow)
+	d.settle()
+	s, f := d.a.servers[0], d.top()
+	d.a.host.NewDownload = nil
+	d.a.openEntry(s, f, 1)
+	if got := d.a.notice.text; got != "The server cannot stream this one" {
+		t.Errorf("without downloads: %q", got)
+	}
+	f.entries[1].File = opds.File{}
+	d.a.openEntry(s, f, 1)
+	if got := d.a.notice.text; !strings.HasPrefix(got, "The server cannot stream this one. ") {
+		t.Errorf("without a file: %q", got)
+	}
+	d.a.host.NewDownload = (&saver{dir: t.TempDir()}).host(Host{}).NewDownload
+	d.a.toggleDownload(s, "", f.entries[1])
+	if d.a.notice.text != f.entries[1].Why() {
+		t.Errorf("the key says %q", d.a.notice.text)
+	}
+}
+
+// Lists come in parts, and all of them have to be there to download everything.
+func TestDownloadLongList(t *testing.T) {
+	k := newKavita(t)
+	k.parts = true
+	v := &saver{dir: t.TempDir()}
+	d := newDriverWith(t, v.host)
+	d.a.SetSources([]Source{k.source()}, true, false)
+	d.a.SetLibrary(Library{Folders: []string{v.dir}, Downloads: v.dir})
+	d.a.roots = []string{v.dir}
+	d.settle()
+	d.steps(key.NameEnd, key.NameReturn)
+	hold := make(chan struct{})
+	k.mu.Lock()
+	k.hold = hold
+	k.mu.Unlock()
+	d.press0(key.NameReturn)
+	d.firstPart()
+	f := d.top()
+	d.queue(key.Event{Name: "D", Modifiers: key.ModShift, State: key.Press})
+	d.frame()
+	if got := d.a.downloadAllLabel(f); !f.getting || got != "Loading the list…" {
+		t.Errorf("getting %v, %q", f.getting, got)
+	}
+	close(hold)
+	d.settle()
+	if len(f.entries) != 3 || len(v.kept) != 3 {
+		t.Errorf("%d entries, saved %q", len(f.entries), v.kept)
+	}
+}
+
+func TestPercent(t *testing.T) {
+	for _, c := range []struct {
+		done, size int64
+		want       string
+		part       float32
+	}{{0, 10, "", 0}, {5, 10, "50%", 0.5}, {3 << 20, 0, "3 MB", 0}, {3 << 20, 1 << 20, "3 MB", 1}} {
+		j := &job{}
+		j.done.Store(c.done)
+		j.size.Store(c.size)
+		if got, part := j.percent(), j.part(); got != c.want || part != c.part {
+			t.Errorf("%d of %d: %q, %v", c.done, c.size, got, part)
+		}
+	}
+}
+
+// Some servers leave things out of their lists.
+func TestEntriesThatAreNotComplete(t *testing.T) {
+	k := newKavita(t)
+	k.partial = true
+	d, v := openWithDownloads(t, k, true)
+	f := d.top()
+	if f.entries[0].Full == "" || f.entries[0].Info.Summary != "" {
+		t.Fatalf("%+v", f.entries[0])
+	}
+	d.press(key.NameHome, key.NameReturn)
+	if got := d.a.book.Info().Summary; got != "All about it." {
+		t.Errorf("summary %q", got)
+	}
+	d.press("Q")
+	// A list can also leave out how to get a comic at all.
+	f.entries[1].Stream, f.entries[1].File = "", opds.File{}
+	d.press(key.NameRightArrow, key.NameReturn)
+	d.want("opened after asking", viewComic, 0)
+	d.press("Q")
+	// An answer that does not come does not matter, and it is not asked again.
+	f.entries[2].Full = k.URL + "/none"
+	f.entries[2].Stream, f.entries[2].File = "", opds.File{}
+	d.press(key.NameRightArrow, key.NameReturn)
+	if f.entries[2].Full != "" || !strings.Contains(d.a.notice.text, "cannot stream") {
+		t.Errorf("%q, %q", f.entries[2].Full, d.a.notice.text)
+	}
+	// The folder is gone when the answer comes.
+	d.a.completeEntry(d.a.servers[0], f, 0, func(opds.Entry) { t.Error("changed a closed folder") })
+	f.cancel()
+	d.settle()
+	_ = v
 }
