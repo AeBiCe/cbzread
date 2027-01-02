@@ -20,7 +20,8 @@
 
     nix run github:AeBiCe/cbzread -- ~/Comics
 
-Or build it with `nix build`, or `go build -tags nox11,novulkan` in `nix develop`.
+Or build it with `nix build`, or `go build -tags nox11,novulkan` in `nix develop`. More is in
+[development](docs/development.md).
 
 ## Use it
 

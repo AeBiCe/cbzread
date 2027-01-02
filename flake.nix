@@ -22,6 +22,18 @@
           GOFLAGS = "-tags=nox11,novulkan";
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libGL ];
         };
+
+        # Has what the tests of the windows need, also on a computer without a screen or
+        # a graphics card: nix develop .#test -c go test ./...
+        test = pkgs.mkShell {
+          inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+          packages = [ pkgs.sway-unwrapped pkgs.wtype ];
+          GOFLAGS = "-tags=nox11,novulkan";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libGL ];
+          CBZREAD_TEST_WINDOWS = "1"; # They fail if they cannot run.
+          __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+          LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        };
       });
     };
 }

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Updates are merged without anybody looking when the tests pass; see .github/workflows/tests.yml",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "schedule": ["before 6am on monday"],
+  "automerge": true,
+  "automergeType": "pr",
+  "platformAutomerge": true,
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "postUpdateOptions": ["gomodTidy"],
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null
+  },
+  "nix": { "enabled": true },
+  "lockFileMaintenance": {
+    "description": "This updates flake.lock. Nix does not know how old a release is, so without the exception it would wait forever",
+    "enabled": true,
+    "schedule": ["before 6am on monday"],
+    "minimumReleaseAge": null
+  },
+  "packageRules": [
+    {
+      "description": "The maintenance of the lock file does the same",
+      "matchManagers": ["nix"],
+      "matchUpdateTypes": ["digest"],
+      "enabled": false
+    },
+    {
+      "description": "Those that only other dependencies need, as they can have security fixes too",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "enabled": true
+    },
+    {
+      "description": "What the speech bubbles need belongs together",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/GopherML/**", "github.com/tphakala/simd"],
+      "groupName": "speech bubbles"
+    }
+  ]
+}
