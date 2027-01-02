@@ -342,6 +342,9 @@ func TestPicker(t *testing.T) {
 		t.Errorf("shown: %s", got)
 	}
 	d.shot("picker")
+	d.queue(mouse(pointer.Move, 0, 300, 174))
+	d.settlePicker(p)
+	d.shot("picker-hover")
 	press("J", "J", key.NameReturn)
 	if want("a folder"); p.dir != filepath.Join(comics, "Saga") {
 		t.Errorf("in %s", p.dir)

@@ -131,7 +131,7 @@ func (a *App) layoutResume(gtx layout.Context, typing bool, covers *grid, tiles 
 	}
 	at.Pop()
 	within(gtx, image.Rect(left, title, left+width, height), func(gtx layout.Context) {
-		clicked := g.layout(gtx, a.th, len(tiles), a.inputIf(!typing && a.upper), func(gtx layout.Context, i int) image.Rectangle {
+		clicked := g.layout(gtx, a.th, len(tiles), a.inputIf(!typing && a.upper), func(gtx layout.Context, i int) cellSpot {
 			return a.drawResumeTile(gtx, tiles[i])
 		})
 		if clicked >= 0 {
@@ -158,9 +158,9 @@ func (a *App) gridTitle(gtx layout.Context, h int, title string) int {
 	return h + textDp(gtx, 40)
 }
 
-// drawResumeTile shows a small cover with the text next to it. It returns where the
-// cover is.
-func (a *App) drawResumeTile(gtx layout.Context, t resumeTile) image.Rectangle {
+// drawResumeTile shows a small cover with the text next to it. The empty room
+// next to short text is not part of it.
+func (a *App) drawResumeTile(gtx layout.Context, t resumeTile) cellSpot {
 	size, pad := gtx.Constraints.Max, gtx.Dp(8)
 	cover := image.Rect(gtx.Dp(gap), pad, gtx.Dp(gap)+(size.Y-2*pad)*2/3, size.Y-pad)
 	if img := t.cover(cover.Size()); img != nil {
@@ -170,15 +170,18 @@ func (a *App) drawResumeTile(gtx layout.Context, t resumeTile) image.Rectangle {
 	}
 	area := image.Rect(cover.Max.X+gtx.Dp(14), pad, size.X-gtx.Dp(gap), size.Y-pad)
 	if area.Empty() {
-		return cover
+		return cellSpot{cover, cover}
 	}
+	click := image.Rectangle{Min: cover.Min, Max: cover.Max}
 	within(gtx, area, func(gtx layout.Context) {
 		bar := gtx.Dp(3)
 		macro := op.Record(gtx.Ops)
 		dims := a.captions(gtx, t.name, t.sub, 2)
 		call := macro.Stop()
 		h := dims.Size.Y
+		click.Max.X = area.Min.X + dims.Size.X
 		if t.part > 0 {
+			click.Max.X = area.Max.X // The bar goes that far.
 			h += gtx.Dp(10) + bar
 		}
 		defer op.Offset(image.Pt(0, max((area.Dy()-h)/2, 0))).Push(gtx.Ops).Pop()
@@ -187,5 +190,5 @@ func (a *App) drawResumeTile(gtx layout.Context, t resumeTile) image.Rectangle {
 			drawBar(gtx, image.Rect(0, h-bar, area.Dx(), h), t.part, colChosen, colAccent)
 		}
 	})
-	return cover
+	return cellSpot{cover, click}
 }

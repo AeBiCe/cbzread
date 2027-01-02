@@ -216,7 +216,7 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 	root := a.pinnedRoot()
 	all, comics := len(a.library), a.comics
 	if root != "" {
-		a.pin.label = "Unpin"
+		a.pin.pinIcon(true)
 		all, comics = 0, 0
 		for _, s := range a.library {
 			if s.Root == root {
@@ -292,7 +292,7 @@ func (a *App) layoutLibrary(gtx layout.Context, scanning bool) {
 			a.covers.noFocus = a.upper
 			a.covers.tools = a.layoutFolderTools
 			a.zoomCovers(gtx, &a.covers, typing)
-			clicked := a.covers.layout(gtx, a.th, len(a.shown), a.inputIf(lower), func(gtx layout.Context, i int) image.Rectangle {
+			clicked := a.covers.layout(gtx, a.th, len(a.shown), a.inputIf(lower), func(gtx layout.Context, i int) cellSpot {
 				s := a.library[a.shown[i]]
 				part, sub := a.seriesPart(s)
 				return a.comicThumb(gtx, s.Cover(), s.Name, sub, part)
@@ -499,6 +499,14 @@ func (a *App) searchField(gtx layout.Context, typing bool) layout.Dimensions {
 	return dims
 }
 
+// pinIcon shows what the button does now.
+func (b *button) pinIcon(pinned bool) {
+	b.label, b.icon = "Pin as a tab", iconPin
+	if pinned {
+		b.label, b.icon = "Unpin", iconUnpin
+	}
+}
+
 // libraryStatus returns as much of the status as there is room for, and the buttons
 // for whatever is not about a single comic. What does not fit is only in the menu.
 func (a *App) libraryStatus(gtx layout.Context, room int, status string, typing, pin bool) (string, []*button) {
@@ -600,14 +608,14 @@ func (a *App) seriesPart(s comic.Series) (float32, string) {
 }
 
 // comicThumb fills a grid cell with a comic's cover, and returns where that is.
-func (a *App) comicThumb(gtx layout.Context, e comic.Entry, caption, sub string, part float32) image.Rectangle {
+func (a *App) comicThumb(gtx layout.Context, e comic.Entry, caption, sub string, part float32) cellSpot {
 	if e.Err != nil {
-		area := a.thumbnail(gtx, nil, nil, caption, sub)
-		a.textIn(gtx, area.Inset(gtx.Dp(8)), comicProblem(e.Err).text, 13, colDim, 6)
-		return area
+		at := a.thumbnail(gtx, nil, nil, caption, sub)
+		a.textIn(gtx, at.cover.Inset(gtx.Dp(8)), comicProblem(e.Err).text, 13, colDim, 6)
+		return at
 	}
 	img, err := a.cache.Get(thumbKey(e.Path), thumbBox(gtx), coverFetch(e.Path))
-	area := a.thumbnail(gtx, img, err, caption, sub)
-	drawPart(gtx, area, part)
-	return area
+	at := a.thumbnail(gtx, img, err, caption, sub)
+	drawPart(gtx, at.cover, part)
+	return at
 }

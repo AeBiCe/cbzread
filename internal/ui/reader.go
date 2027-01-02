@@ -188,7 +188,7 @@ func (a *App) layoutReader(gtx layout.Context) {
 	within(gtx, image.Rect(0, 0, left, view.Y), func(gtx layout.Context) {
 		line := gtx.Dp(1)
 		fillRect(gtx, image.Rect(left-line, 0, left, view.Y), colLine)
-		clicked := r.pane.layout(gtx, a.th, b.PageCount(), nil, func(gtx layout.Context, i int) image.Rectangle {
+		clicked := r.pane.layout(gtx, a.th, b.PageCount(), nil, func(gtx layout.Context, i int) cellSpot {
 			img, err := a.cache.Get(pix.Key{Book: b.ID(), Page: i, Use: pix.Thumb}, thumbBox(gtx), b.fetch(i, thumbBox(gtx).X))
 			return a.thumbnail(gtx, img, err, fmt.Sprint(i+1), "")
 		})

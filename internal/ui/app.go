@@ -191,7 +191,7 @@ func New(roots []string, store *progress.Store, host Host) *App {
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
 		previous: button{label: "Previous issue", icon: iconPrevious, action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", icon: iconNext, action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
 		open:     button{icon: iconFolder, tip: "Open a comic, or add a folder", action: keys.Open, drop: 4},
-		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{quiet: true, more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: iconMenu, tip: "Menu", action: keys.Menu},
+		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{quiet: true, more: true, tip: "Libraries"}, pin: button{icon: iconPin, action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: iconMenu, tip: "Menu", action: keys.Menu},
 		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: iconRefresh, tip: "Look for changes", action: keys.Refresh, drop: 5},
 		mark: button{fill: true}, markAll: button{fill: true}, onlyUnread: button{quiet: true}, order: button{quiet: true, more: true},
 		resume: grid{tiles: true, low: 112}, lib: newLibrary(), unpinned: map[string]bool{}, tools: map[string]*folderTools{},
@@ -315,6 +315,7 @@ func (a *App) syncLibrary() (scanning bool) {
 
 // Layout handles input and draws one frame.
 func (a *App) Layout(gtx layout.Context) {
+	frames++
 	a.runPosted()
 	tipKeys, a.now = a.in.keys, gtx.Now
 	gtx.Metric.PxPerSp *= textScale(a.prefs.TextSize)

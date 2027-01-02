@@ -51,7 +51,7 @@ type detailText struct {
 // layoutDetail draws a detail page. It returns the grid cell that was opened,
 // or -1.
 func (a *App) layoutDetail(gtx layout.Context, d *detail, text detailText,
-	cover func(box image.Point) (*pix.Image, error), n int, cell func(gtx layout.Context, i int) image.Rectangle) int {
+	cover func(box image.Point) (*pix.Image, error), n int, cell func(gtx layout.Context, i int) cellSpot) int {
 	half := gtx.Constraints.Max.Y / 2
 	if gtx.Constraints.Max.Y < gtx.Dp(620) {
 		half = gtx.Constraints.Max.Y * 11 / 20 // The cover gets less, and what is below more.
@@ -325,7 +325,7 @@ func (a *App) layoutSeries(gtx layout.Context) {
 			img = a.cache.Peek(thumbKey(cover.Path))
 		}
 		return img, err
-	}, len(s.Issues), func(gtx layout.Context, i int) image.Rectangle {
+	}, len(s.Issues), func(gtx layout.Context, i int) cellSpot {
 		e := s.Issues[i]
 		state := a.readState(e)
 		return a.comicThumb(gtx, e, e.Info.IssueName(), readStatus(state, e.Pages), state.part(e.Pages))
@@ -543,7 +543,7 @@ func (a *App) layoutComic(gtx layout.Context) {
 			img = sharper(img, b.preview(box))
 		}
 		return img, err
-	}, b.PageCount(), func(gtx layout.Context, i int) image.Rectangle {
+	}, b.PageCount(), func(gtx layout.Context, i int) cellSpot {
 		get := func(use pix.Use) (*pix.Image, error) {
 			return a.cache.Get(pix.Key{Book: b.ID(), Page: i, Use: use}, thumbBox(gtx), b.fetch(i, thumbBox(gtx).X))
 		}

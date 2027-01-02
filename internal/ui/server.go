@@ -693,10 +693,7 @@ func (a *App) layoutServer(gtx layout.Context) {
 			}
 			pin := f != nil && f.page != ""
 			if pin {
-				a.pin.label = "Pin"
-				if a.isPinned(s, f) {
-					a.pin.label = "Unpin"
-				}
+				a.pin.pinIcon(a.isPinned(s, f))
 			}
 			return a.libraryHeader(gtx, left, a.folderStatus(f), search != "", typing, pin)
 		}),
@@ -735,7 +732,7 @@ func (a *App) layoutServer(gtx layout.Context) {
 			if f.covers {
 				a.zoomCovers(gtx, g, typing)
 			}
-			opened := g.layout(gtx, a.th, len(f.entries), a.inputIf(!typing && !a.upper), func(gtx layout.Context, i int) image.Rectangle {
+			opened := g.layout(gtx, a.th, len(f.entries), a.inputIf(!typing && !a.upper), func(gtx layout.Context, i int) cellSpot {
 				return a.entryThumb(gtx, s, f, i)
 			})
 			if f.covers {
@@ -795,7 +792,7 @@ func (f *folder) count() string {
 	return count(len(f.entries), "item")
 }
 
-func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) image.Rectangle {
+func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) cellSpot {
 	e := f.entries[i]
 	sub := ""
 	switch {
@@ -818,24 +815,24 @@ func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) image.
 	if img == nil && (err != nil || e.Thumb == "") {
 		return a.nameplate(gtx, e.Info.Title, sub, f.state(i).part(e.Pages))
 	}
-	area := a.thumbnail(gtx, img, err, e.Info.Title, sub)
-	drawPart(gtx, area, f.state(i).part(e.Pages))
-	return area
+	at := a.thumbnail(gtx, img, err, e.Info.Title, sub)
+	drawPart(gtx, at.cover, f.state(i).part(e.Pages))
+	return at
 }
 
 // nameplate is a thumbnail with a title where the cover would be, for what has
 // none. Kavita's libraries, for example, usually have no cover.
-func (a *App) nameplate(gtx layout.Context, title, sub string, part float32) image.Rectangle {
-	area := a.thumbnail(gtx, nil, nil, "", sub)
-	drawPart(gtx, area, part)
-	within(gtx, area.Inset(gtx.Dp(12)), func(gtx layout.Context) {
+func (a *App) nameplate(gtx layout.Context, title, sub string, part float32) cellSpot {
+	at := a.thumbnail(gtx, nil, nil, "", sub)
+	drawPart(gtx, at.cover, part)
+	within(gtx, at.cover.Inset(gtx.Dp(12)), func(gtx layout.Context) {
 		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			l := material.Label(a.th, 16, title)
 			l.Alignment, l.MaxLines, l.Font.Weight, l.Color = text.Middle, 5, font.SemiBold, colTitle
 			return l.Layout(gtx)
 		})
 	})
-	return area
+	return at
 }
 
 func coverFrom(s *server, address string) pix.Fetch {
@@ -844,11 +841,11 @@ func coverFrom(s *server, address string) pix.Fetch {
 
 // tile fills a grid cell with a title, for entries without a cover. It returns where
 // that is.
-func (a *App) tile(gtx layout.Context, title, sub string) image.Rectangle {
+func (a *App) tile(gtx layout.Context, title, sub string) cellSpot {
 	size := gtx.Constraints.Max
 	area := image.Rect(gtx.Dp(gap), gtx.Dp(8), size.X-gtx.Dp(gap), size.Y-gtx.Dp(8))
 	if area.Empty() {
-		return area
+		return cellSpot{}
 	}
 	fillShape(gtx, corners(gtx, area, coverRadius).Op(gtx.Ops), colPanel)
 	inner := area.Inset(gtx.Dp(12))
@@ -859,7 +856,7 @@ func (a *App) tile(gtx layout.Context, title, sub string) image.Rectangle {
 		defer op.Offset(image.Pt(0, max((inner.Dy()-dims.Size.Y)/2, 0))).Push(gtx.Ops).Pop()
 		call.Add(gtx.Ops)
 	})
-	return area
+	return cellSpot{area, area}
 }
 
 // layoutFolderDetail shows a series, or another list of comics, like a local
@@ -923,7 +920,7 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 			about = f.entries[0]
 		}
 		return sharper(page, a.serverCover(s, about, box)), err
-	}, len(f.entries), func(gtx layout.Context, i int) image.Rectangle { return a.entryThumb(gtx, s, f, i) })
+	}, len(f.entries), func(gtx layout.Context, i int) cellSpot { return a.entryThumb(gtx, s, f, i) })
 	a.more(s, f, &f.detail.grid)
 	if marking || a.markAll.clicked {
 		a.markFolder(s, f, read != len(f.entries))

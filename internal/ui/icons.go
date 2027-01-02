@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -43,6 +44,9 @@ func square(x0, y0, x1, y1 float32) []float32 {
 	return []float32{x0 + 1, y0, x1, y0, x1, y1, x0, y1, x0, y0, x0 + 1, y0}
 }
 
+// pin is a pushpin from the side.
+var pin = [][]float32{{6.5, 3, 13.5, 3}, {7.75, 3, 7.75, 8.5, 5, 12, 15, 12, 12.25, 8.5, 12.25, 3}, {10, 12, 10, 17.5}}
+
 var (
 	iconBack     = strokes([]float32{12, 4, 6, 10, 12, 16})
 	iconMenu     = strokes([]float32{3, 6, 17, 6}, []float32{3, 10, 17, 10}, []float32{3, 14, 17, 14})
@@ -55,6 +59,8 @@ var (
 	iconPage     = strokes([]float32{11.5, 2.5, 4.5, 2.5, 4.5, 17.5, 15.5, 17.5, 15.5, 6.5, 11.5, 2.5, 11.5, 6.5, 15.5, 6.5})
 	iconClose    = strokes([]float32{5, 5, 15, 15}, []float32{15, 5, 5, 15})
 	iconServer   = strokes(square(3, 3.5, 17, 9), square(3, 11, 17, 16.5), []float32{6, 6.25, 6.5, 6.25}, []float32{6, 13.75, 6.5, 13.75})
+	iconPin      = strokes(pin...)
+	iconUnpin    = strokes(append(slices.Clone(pin), []float32{3, 3, 17, 17})...)
 	iconSearch   = strokes(circle(9, 9, 5.5, 2), []float32{13, 13, 17, 17})
 	iconRefresh  = strokes(circle(10, 10, 6, 1.76), []float32{16, 3, 16, 6.5, 12.5, 6.5})
 )

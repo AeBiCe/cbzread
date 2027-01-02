@@ -317,6 +317,7 @@ func (p *Picker) keys(gtx layout.Context) (typing bool) {
 
 // Layout handles input and draws one frame.
 func (p *Picker) Layout(gtx layout.Context) {
+	frames++
 	p.mu.Lock()
 	inbox := p.inbox
 	p.inbox = nil
@@ -402,10 +403,11 @@ func (p *Picker) Layout(gtx layout.Context) {
 			if !typing {
 				in = &p.in
 			}
-			opened = p.grid.layout(gtx, p.th, len(p.shown), in, func(gtx layout.Context, i int) image.Rectangle {
+			opened = p.grid.layout(gtx, p.th, len(p.shown), in, func(gtx layout.Context, i int) cellSpot {
 				p.item(gtx, p.all[p.shown[i]])
 				side, size := gtx.Dp(14), gtx.Constraints.Max
-				return image.Rect(side, gtx.Dp(5), size.X-side, size.Y-gtx.Dp(5))
+				r := image.Rect(side, gtx.Dp(5), size.X-side, size.Y-gtx.Dp(5))
+				return cellSpot{r, image.Rectangle{Max: size}} // There are no gaps in a list.
 			})
 			return size
 		}),

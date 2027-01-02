@@ -97,7 +97,8 @@ func (a *App) welcome(gtx layout.Context, what, detail string) layout.Dimensions
 
 // bigButton has an icon, and explains itself.
 func (a *App) bigButton(gtx layout.Context, b *button, sign icon, detail, key string) layout.Dimensions {
-	b.clicked, b.seen = clicks(gtx, &b.click), gtx.Now
+	b.click.update(gtx)
+	b.clicked, b.seen = clicks(gtx, &b.click.Click), gtx.Now
 	size := image.Pt(gtx.Constraints.Max.X, textDp(gtx, 66))
 	r := image.Rectangle{Max: size}
 	bg, title, text, back := colRaised, colTitle, colDim, colChosen

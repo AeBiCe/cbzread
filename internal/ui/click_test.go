@@ -102,11 +102,11 @@ func TestUnsteadyClicks(t *testing.T) {
 		open   int // the selected issue, or -1 if nothing opens
 		events []pointer.Event
 	}{
-		{"over the edge", 0, []pointer.Event{press(196, 600), move(200, 600), release(200, 600)}},
-		{"off the grid", 0, []pointer.Event{press(24, 600), move(18, 600), release(18, 600)}},
+		{"over the edge", 0, []pointer.Event{press(186, 600), move(190, 600), release(190, 600)}},
+		{"off the grid", 0, []pointer.Event{press(34, 600), move(28, 600), release(28, 600)}},
 		{"scrolled", 0, []pointer.Event{press(180, 600), notch, notch, notch, release(180, 600)}},
 		{"dragged away", -1, []pointer.Event{press(180, 600), move(300, 600), release(300, 600)}},
-		{"pressed beside the cells", -1, []pointer.Event{press(18, 600), move(24, 600), release(24, 600)}},
+		{"pressed beside the cells", -1, []pointer.Event{press(28, 600), move(34, 600), release(34, 600)}},
 		{"right button", -1, []pointer.Event{mouse(pointer.Press, pointer.ButtonSecondary, 180, 600), release(180, 600)}},
 	} {
 		for _, each := range []bool{false, true} {
@@ -132,4 +132,29 @@ func TestUnsteadyClicks(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Only a cover and its text can be clicked, not the empty room around them.
+func TestClickBesideText(t *testing.T) {
+	d := newDriver(t, makeLibrary(t))
+	d.settle()
+	g := &d.a.covers
+	hovered := func(x, y float32) bool {
+		d.queue(mouse(pointer.Move, 0, x, y))
+		d.frame()
+		return g.clicks[0].Hovered()
+	}
+	// The cover ends at 346, and the two lines below it at about 392.
+	for _, c := range []struct {
+		x, y float32
+		want bool
+	}{{110, 200, true}, {110, 350, true}, {110, 385, true}, {110, 400, false}, {110, 420, false}, {24, 200, false}, {196, 200, false}} {
+		if got := hovered(c.x, c.y); got != c.want {
+			t.Errorf("at %v, %v: %v", c.x, c.y, got)
+		}
+	}
+	d.click(110, 420)
+	d.want("below the text", viewLibrary, 0)
+	d.click(110, 385)
+	d.want("the text", viewSeries, 0)
 }

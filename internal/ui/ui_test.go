@@ -835,7 +835,7 @@ func TestSharpOnHover(t *testing.T) {
 	d.a.SharpOnHover = true
 	d.settle()
 	d.press(key.NameReturn, key.NameReturn)
-	d.queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(366, 500)})
+	d.queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(300, 500)})
 	d.settle()
 	if !d.a.pages.grid.clicks[1].Hovered() {
 		t.Error("not hovered")
@@ -1032,6 +1032,49 @@ func TestTips(t *testing.T) {
 	d.shot("tip")
 	if got := withKey("Next issue", d.a.next.action); got != "Next issue (n)" || d.a.next.hovered.IsZero() {
 		t.Errorf("%q, hovered %v", got, d.a.next.hovered)
+	}
+}
+
+// What covers or hides a button must not leave it as if the pointer were there.
+func TestHoverEnds(t *testing.T) {
+	d := newDriver(t, makeLibrary(t))
+	d.settle()
+	over := func(x, y float32) {
+		d.queue(mouse(pointer.Move, 0, x, y))
+		d.now = d.now.Add(time.Second)
+		d.frame()
+		d.frame()
+	}
+	over(1062, 26)
+	if d.a.menu.hovered.IsZero() {
+		t.Fatal("no tip")
+	}
+	d.click(1062, 26)
+	if d.a.popup.items == nil {
+		t.Fatal("no menu")
+	}
+	d.click(600, 600) // Away from the button, and that closes the menu.
+	d.now = d.now.Add(time.Second)
+	d.frame()
+	if d.a.popup.items != nil || d.a.menu.click.Hovered() || !d.a.menu.hovered.IsZero() {
+		t.Error("the tip is still there after the menu")
+	}
+	// The pointer can also come back while the button is there again.
+	if over(1062, 26); d.a.menu.hovered.IsZero() {
+		t.Error("no tip any more")
+	}
+
+	openReader := func() { d.press(key.NameReturn, key.NameReturn, key.NameReturn) }
+	openReader()
+	over(1018, 26)
+	if !d.a.full.click.Hovered() {
+		t.Fatal("not on the button")
+	}
+	d.press("I") // The bars go away.
+	over(500, 400)
+	d.press("I")
+	if d.a.full.click.Hovered() {
+		t.Error("the button is still lit up after the bars were hidden")
 	}
 }
 

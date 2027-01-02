@@ -51,6 +51,25 @@ func clicks(gtx layout.Context, c *gesture.Click) bool {
 	}
 }
 
+// frames counts those of the window.
+var frames uint
+
+// pressable is something to click or point at. Unlike a plain Click, it does not
+// believe that the pointer is still there after it was hidden or covered, as Gio
+// does not tell it that the pointer left in the meantime.
+type pressable struct {
+	gesture.Click
+	drawn uint // the last of the frames that it was in
+}
+
+// update has to come first in each frame.
+func (p *pressable) update(gtx layout.Context) {
+	if !gtx.Enabled() || p.drawn+1 < frames {
+		p.Click = gesture.Click{}
+	}
+	p.drawn = frames
+}
+
 // button is a text button. It never takes the keyboard focus, so that the
 // reader's keys keep working after a click.
 type button struct {
@@ -73,7 +92,7 @@ type button struct {
 	named   bool        // has both an icon and the label
 	tab     bool        // one of several places, with a line below the current one
 	action  keys.Action // what it does, if there is a key for that as well
-	click   gesture.Click
+	click   pressable
 	clicked bool // in the current frame
 	// tip is shown while the pointer rests on the button, in place of the label.
 	tip     string
@@ -101,7 +120,8 @@ func (b *button) style() (unit.Sp, font.Weight, unit.Dp) {
 }
 
 func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
-	b.clicked, b.seen = clicks(gtx, &b.click), gtx.Now
+	b.click.update(gtx)
+	b.clicked, b.seen = clicks(gtx, &b.click.Click), gtx.Now
 	least := gtx.Constraints.Min.Y
 	gtx.Constraints.Min = image.Point{}
 	hovered := b.click.Hovered()
@@ -395,9 +415,15 @@ func (a *App) centered(gtx layout.Context, msg string) layout.Dimensions {
 	})
 }
 
-// thumbnail fills a grid cell with an image, a caption and a subtle line. It
-// returns where the image is.
-func (a *App) thumbnail(gtx layout.Context, img *pix.Image, err error, caption, sub string) image.Rectangle {
+// cellSpot is where something in a grid is. The rest of its cell is empty, and does
+// nothing when clicked.
+type cellSpot struct {
+	cover image.Rectangle // gets a line around it when selected
+	click image.Rectangle // the cover and the text
+}
+
+// thumbnail fills a grid cell with an image, a caption and a subtle line.
+func (a *App) thumbnail(gtx layout.Context, img *pix.Image, err error, caption, sub string) cellSpot {
 	box := thumbBox(gtx)
 	left := (gtx.Constraints.Max.X - box.X) / 2
 	area := image.Rectangle{Max: box}.Add(image.Pt(left, gtx.Dp(8)))
@@ -411,8 +437,13 @@ func (a *App) thumbnail(gtx layout.Context, img *pix.Image, err error, caption, 
 		}
 	}
 	below := image.Rect(area.Min.X, area.Max.Y+gtx.Dp(10), area.Max.X, gtx.Constraints.Max.Y)
-	within(gtx, below, func(gtx layout.Context) { a.captions(gtx, caption, sub, 2) })
-	return shown
+	click := shown
+	within(gtx, below, func(gtx layout.Context) {
+		if h := a.captions(gtx, caption, sub, 2).Size.Y; h > 0 {
+			click = image.Rect(area.Min.X, shown.Min.Y, area.Max.X, below.Min.Y+h)
+		}
+	})
+	return cellSpot{shown, click}
 }
 
 // captions has a name, and something less important below it.
@@ -518,10 +549,10 @@ var byKeys bool
 type grid struct {
 	caption  unit.Dp // room for text below each thumbnail; 0 means the default
 	list     widget.List
-	clicks   []*gesture.Click // pointers, as Gio loses a press if its Click moves
-	mouse    bool             // tag for presses anywhere in the grid
-	pressed  int              // the cell where the button went down, plus one, or 0
-	pressAt  f32.Point        // in the grid
+	clicks   []*pressable // pointers, as Gio loses a press if its Click moves
+	mouse    bool         // tag for presses anywhere in the grid
+	pressed  int          // the cell where the button went down, plus one, or 0
+	pressAt  f32.Point    // in the grid
 	selected int
 	touched  bool    // the user has moved the selection
 	reveal   bool    // scroll to the selection in the next frame
@@ -732,12 +763,11 @@ func (g *grid) keepPlace(n, cols int, size image.Point) {
 }
 
 // layout draws n cells and returns the cell the user opened, or -1. It uses the
-// keyboard only if in is not nil. cell returns what to draw a line around if it is
-// selected, such as the cover, or nothing for all of the cell.
-func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInput, cell func(gtx layout.Context, i int) image.Rectangle) int {
+// keyboard only if in is not nil. cell returns where it drew something.
+func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInput, cell func(gtx layout.Context, i int) cellSpot) int {
 	g.list.Axis, g.edge = layout.Vertical, 0
 	for len(g.clicks) < n {
-		g.clicks = append(g.clicks, new(gesture.Click))
+		g.clicks = append(g.clicks, new(pressable))
 	}
 	caption := g.caption
 	if caption == 0 {
@@ -872,6 +902,7 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 		}
 		for col := range g.rows[row].n {
 			i := g.rows[row].first + col
+			g.clicks[i].update(gtx)
 			for {
 				e, ok := g.clicks[i].Update(gtx.Source)
 				if !ok {
@@ -888,23 +919,26 @@ func (g *grid) layout(gtx layout.Context, th *material.Theme, n int, in *keyInpu
 			shape := corners(gtx, image.Rectangle{Max: size}, 8)
 			area := shape.Push(gtx.Ops)
 			hovered := g.clicks[i].Hovered()
-			if hovered && g.height > 0 {
-				paint.Fill(gtx.Ops, colHover)
-			}
-			pointer.CursorPointer.Add(gtx.Ops)
-			g.clicks[i].Add(gtx.Ops)
 			cgtx := gtx
 			cgtx.Constraints = layout.Exact(size)
-			around := cell(cgtx, i)
-			selected := i == g.selected && !g.noFocus && (byKeys || g.always)
+			macro := op.Record(gtx.Ops)
+			spot := cell(cgtx, i)
+			draw := macro.Stop()
+			if hovered && g.height > 0 {
+				fillShape(gtx, corners(gtx, spot.cover.Inset(-gtx.Dp(3)), 6).Op(gtx.Ops), colHover)
+			}
+			draw.Add(gtx.Ops)
+			if !spot.click.Empty() {
+				click := clip.Rect(spot.click).Push(gtx.Ops)
+				pointer.CursorPointer.Add(gtx.Ops)
+				g.clicks[i].Add(gtx.Ops)
+				click.Pop()
+			}
 			switch {
-			case selected && around.Empty():
-				// Half of the line is outside the area.
-				paint.FillShape(gtx.Ops, colAccent, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(4))}.Op())
-			case selected:
-				ring(gtx, around, coverRadius, 3, colAccent)
-			case hovered && !around.Empty():
-				ring(gtx, around, coverRadius, 0, colRing)
+			case i == g.selected && !g.noFocus && (byKeys || g.always):
+				ring(gtx, spot.cover, coverRadius, 3, colAccent)
+			case hovered && g.height == 0: // Low rows are filled instead.
+				ring(gtx, spot.cover, coverRadius, 0, colRing)
 			}
 			area.Pop()
 			at.Pop()
