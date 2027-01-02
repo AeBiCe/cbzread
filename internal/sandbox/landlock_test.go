@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // TestMain also is the program that runs in the sandbox. It tries everything it
@@ -56,6 +58,26 @@ func TestMain(m *testing.M) {
 			var n, a, b uintptr
 			fmt.Sscan(target, &n, &a, &b)
 			if _, _, errno := syscall.Syscall(n, a, b, 0); errno == syscall.ENOSYS || errno == syscall.EPERM {
+				err = errno
+			}
+		case "limit": // of a process, where 0 is this one
+			var pid uintptr
+			fmt.Sscan(target, &pid)
+			limit := syscall.Rlimit{Cur: 1 << 30, Max: 1 << 30}
+			if _, _, errno := syscall.Syscall6(syscall.SYS_PRLIMIT64, pid, syscall.RLIMIT_FSIZE, uintptr(unsafe.Pointer(&limit)), 0, 0, 0); errno != 0 {
+				err = errno
+			}
+		case "priority":
+			var pid int
+			fmt.Sscan(target, &pid)
+			err = syscall.Setpriority(syscall.PRIO_PROCESS, pid, 19)
+		case "affinity":
+			var pid uintptr
+			fmt.Sscan(target, &pid)
+			var cpus [128]byte
+			if _, _, errno := syscall.RawSyscall(syscall.SYS_SCHED_GETAFFINITY, 0, uintptr(len(cpus)), uintptr(unsafe.Pointer(&cpus))); errno != 0 {
+				err = errno
+			} else if _, _, errno := syscall.RawSyscall(syscall.SYS_SCHED_SETAFFINITY, pid, uintptr(len(cpus)), uintptr(unsafe.Pointer(&cpus))); errno != 0 {
 				err = errno
 			}
 		case "chmod":
@@ -134,7 +156,8 @@ func TestSandbox(t *testing.T) {
 	}
 	allowed := run(rules, "list="+path("comics"), "read="+path("comics/file"), "read="+path("single"),
 		"write="+path("state/new"), "rename="+path("state/new"), "tcp="+yes.Addr().String(), "unix="+path("allowed.sock"),
-		"socket=1 1 0", "socket=16 3 0", "socket=2 1 0", "socket=2 526337 6", "socket=10 2 17")
+		"socket=1 1 0", "socket=16 3 0", "socket=2 1 0", "socket=2 526337 6", "socket=10 2 17",
+		"limit=0", "affinity=0")
 	if strings.Contains(allowed, "false") {
 		t.Errorf("denied too much:\n%s", allowed)
 	}
@@ -146,6 +169,18 @@ func TestSandbox(t *testing.T) {
 		"fastopen=" + yes.Addr().String()}
 	for _, what := range []string{"chmod=", "chown=", "touch=", "xattr=", "unxattr="} {
 		tries = append(tries, what+path("secret/file"), what+path("comics/file"), what+path("state/file"))
+	}
+	// Other programs of the user.
+	other := exec.Command("sleep", "60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Process.Kill(); other.Wait() })
+	for _, what := range []string{"limit", "priority", "affinity"} {
+		tries = append(tries, fmt.Sprintf("%s=%d", what, other.Process.Pid))
+	}
+	for _, n := range architectures[runtime.GOARCH].shared {
+		tries = append(tries, fmt.Sprintf("call=%d 0 0", n))
 	}
 	if Version() >= versionTCP {
 		tries = append(tries, "tcp="+no.Addr().String(), "listen=127.0.0.1:0")

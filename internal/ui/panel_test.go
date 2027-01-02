@@ -318,6 +318,8 @@ func TestPicker(t *testing.T) {
 		p.Configure(settings.Settings{}, store.View(), Schemes{})
 		d.layout = p.Layout
 		d.settlePicker(p)
+		d.now = d.now.Add(settleTime)
+		d.settlePicker(p)
 	}
 	press := func(names ...key.Name) {
 		for _, n := range names {
@@ -395,5 +397,62 @@ func TestPicker(t *testing.T) {
 	d.settlePicker(p)
 	if p.err == nil {
 		t.Error("no error")
+	}
+}
+
+// A reader that was taken over can open the window at any time, and change what it
+// stored. That must not make the user add a folder.
+func TestPickerIsNotTricked(t *testing.T) {
+	dir, state := t.TempDir(), filepath.Join(t.TempDir(), "progress.json")
+	store, err := progress.Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.ChangeView(func(v *progress.View) { v.Keys = keys.Bindings{"open": {"Space", "j"}} })
+	d := newDriver(t)
+	chosen := ""
+	var p *Picker
+	start := func(config settings.Settings) {
+		chosen = ""
+		p = NewPicker(PickAny, dir, nil, func() {}, func(path string) { chosen = path })
+		p.Configure(config, store.View(), Schemes{})
+		d.layout = p.Layout
+		d.settlePicker(p)
+	}
+	press := func(n key.Name) {
+		d.queue(key.Event{Name: n, State: key.Press})
+		d.settlePicker(p)
+	}
+	start(settings.Settings{})
+	d.now = d.now.Add(settleTime)
+	d.settlePicker(p)
+	press(key.NameSpace)
+	if press("J"); chosen != "" {
+		t.Error("a stored key adds the folder")
+	}
+	if press("O"); chosen != dir {
+		t.Error("the usual key does nothing")
+	}
+	start(settings.Settings{Keys: keys.Bindings{"open": {"x"}}})
+	d.now = d.now.Add(settleTime)
+	d.settlePicker(p)
+	if press("X"); chosen != dir {
+		t.Error("the key in the config file does nothing")
+	}
+
+	// What the user was doing when the window appeared does not count.
+	start(settings.Settings{})
+	d.click(640, 575)
+	for range 5 { // The key is held down.
+		press("O")
+		d.now = d.now.Add(settleTime * 3 / 4)
+	}
+	if press("O"); chosen != "" {
+		t.Error("the window listens at once")
+	}
+	d.now = d.now.Add(settleTime)
+	d.settlePicker(p)
+	if d.click(640, 575); chosen != dir {
+		t.Error("the button does nothing after that")
 	}
 }

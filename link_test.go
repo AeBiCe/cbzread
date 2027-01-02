@@ -207,6 +207,16 @@ func TestLibraryChanges(t *testing.T) {
 			t.Errorf("added %s", path)
 		}
 	}
+	// Some people keep their settings elsewhere, with only a link in the usual place.
+	dots := t.TempDir()
+	moved := &session{parent: &parent{config: filepath.Join(t.TempDir(), "config.json"), added: filepath.Join(t.TempDir(), "added.json")}}
+	os.WriteFile(filepath.Join(dots, "cbzread.json"), []byte("{}"), 0o600)
+	if err := os.Symlink(filepath.Join(dots, "cbzread.json"), moved.config); err != nil {
+		t.Fatal(err)
+	}
+	if moved.keepFolder(dots) == nil {
+		t.Error("added the folder that a link to the settings leads to")
+	}
 	more, newer := t.TempDir(), t.TempDir()
 	if got, err := s.addFolder(more); err != nil || got.Folder != more || got.Index != 2 {
 		t.Error(got, err)

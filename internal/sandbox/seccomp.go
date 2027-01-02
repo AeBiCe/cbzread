@@ -14,6 +14,8 @@ import (
 //     system call.
 //   - It does not control who may use a file or when that was changed, for any
 //     file of the user.
+//   - It does not control the limits and priorities of the user's other programs, nor
+//     the memory, queues and keys that programs share by other means than files.
 
 // calls are the numbers of system calls on an architecture.
 type calls struct {
@@ -21,6 +23,10 @@ type calls struct {
 	sendto, sendmsg, sendmmsg uint32
 	ioctl                     uint32
 	metadata                  []uint32 // those that change a file's mode, owner, times or attributes
+	// processes has those that change something about the process in their first argument,
+	// which is 0 for the one that calls.
+	processes []uint32
+	shared    []uint32 // setpriority, and what programs share
 }
 
 var architectures = map[string]calls{
@@ -29,12 +35,32 @@ var architectures = map[string]calls{
 		92, 93, 94, 260, // chown, fchown, lchown, fchownat
 		132, 235, 261, 280, // utime, utimes, futimesat, utimensat
 		188, 189, 190, 197, 198, 199, // setxattr and removexattr, with l and f
+	}, []uint32{
+		302,                // prlimit64
+		142, 144, 203, 314, // sched_setparam, sched_setscheduler, sched_setaffinity, sched_setattr
+	}, []uint32{
+		141, 251, // setpriority, ioprio_set
+		29, 30, 31, // shmget, shmat, shmctl
+		64, 65, 66, 220, // semget, semop, semctl, semtimedop
+		68, 69, 70, 71, // msgget, msgsnd, msgrcv, msgctl
+		240, 241, // mq_open, mq_unlink
+		248, 249, 250, // add_key, request_key, keyctl
 	}},
 	"arm64": {0xC00000B7, 206, 211, 269, 29, []uint32{
 		52, 53, // fchmod, fchmodat
 		54, 55, // fchownat, fchown
 		88,                  // utimensat
 		5, 6, 7, 14, 15, 16, // setxattr and removexattr, with l and f
+	}, []uint32{
+		261,                // prlimit64
+		118, 119, 122, 274, // sched_setparam, sched_setscheduler, sched_setaffinity, sched_setattr
+	}, []uint32{
+		140, 30, // setpriority, ioprio_set
+		194, 195, 196, // shmget, shmctl, shmat
+		190, 191, 192, 193, // semget, semctl, semtimedop, semop
+		186, 187, 188, 189, // msgget, msgctl, msgrcv, msgsnd
+		180, 181, // mq_open, mq_unlink
+		217, 218, 219, // add_key, request_key, keyctl
 	}},
 }
 
@@ -94,6 +120,16 @@ func filter(c calls) []syscall.SockFilter {
 	deny(ioUring, syscall.ENOSYS) // As if the kernel did not have it.
 	deny(c.metadata, syscall.EPERM)
 	deny(newMetadata, syscall.EPERM)
+	deny(c.shared, syscall.EPERM)
+	for _, n := range c.processes {
+		f = append(f,
+			jump(jeq, n, 0, 4),
+			stmt(load, atArg0),
+			jump(jeq, 0, 0, 1),
+			stmt(ret, retAllow),
+			stmt(ret, retError|uint32(syscall.EPERM)),
+		)
+	}
 	for _, send := range []struct{ call, flags uint32 }{{c.sendto, atArg3}, {c.sendmsg, atArg2}, {c.sendmmsg, atArg3}} {
 		f = append(f,
 			jump(jeq, send.call, 0, 4),

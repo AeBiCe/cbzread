@@ -374,7 +374,8 @@ func (p *session) keepFolder(path string) error {
 	// The reader can read all that is in the library's folders. Nothing there may
 	// tell it the addresses of the servers.
 	for _, name := range []string{p.config, p.added} {
-		if inside(path, name) {
+		real, err := filepath.EvalSymlinks(name) // It may be a link to a file elsewhere.
+		if inside(path, name) || (err == nil && inside(path, real)) {
 			return fmt.Errorf("%s is too much, because cbzread's own settings are in it; choose the folder with your comics", path)
 		}
 	}

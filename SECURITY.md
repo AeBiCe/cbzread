@@ -18,7 +18,9 @@ with Linux's own Landlock and seccomp. In your home folder it can read only your
 comic folders and mouse pointer themes, not even its own config file, and write
 only to `~/.local/state/cbzread`. Outside it, it can read system files such as
 libraries and `/etc`, and the command lines of other programs. It cannot start
-other programs, or change the permissions, owner, times or attributes of any file.
+other programs, or change the permissions, owner, times or attributes of any file. Nor can
+it change the limits or priority of your other programs, or use memory, queues or keys that
+they share.
 Of your environment variables, it only gets those it needs.
 
 Without a server it has no network. With one it can make TCP connections only to
@@ -35,17 +37,16 @@ The sandbox cannot be changed while the reader runs. So for a folder that you ad
 meantime, the second process lists the CBZ files in it and opens them for the reader, one
 at a time and only for reading. It does so for no other folder, file type or link that
 leads out of the folder. The next time cbzread starts, the folder is part of the sandbox
-like the others. This was added after the review below.
+like the others.
 
 The reader cannot save a download by itself either. It asks the second process for a new
 file, which that makes in the folder that you picked for downloads and passes on open. If
 you pick another one for a single download, the reader can make files there as well until
-you quit. The
-reader says what the comic and its series are called, but the second process turns that
-into the name of a CBZ file and at most one folder. It never replaces a file, and removes
-those that are not complete. So a reader that was taken over can fill the disk with new CBZ
-files there, but not change those you have. Before a download is kept, the reader checks
-that it is a comic. This was added after the review below.
+you quit. The reader says what the comic and its series are called, but the second process
+turns that into the name of a CBZ file and at most one folder. It never replaces a file, and
+removes those that are not complete. So a reader that was taken over can fill the disk with
+new CBZ files there, but not change those you have. Before a download is kept, the reader
+checks that it is a comic.
 
 The second process is also the only one that can add folders and servers, which it
 keeps in `~/.config/cbzread/added.json`, readable only by you. The reader can ask
@@ -55,7 +56,9 @@ added in the program, put that back, or add the folder that you started cbzread
 with. The windows are processes with sandboxes of their own:
 
 - The file picker can see the names of all files, but not read your comics or the
-  addresses of your servers, and has no network.
+  addresses of your servers, and has no network. The reader can make it appear at any time,
+  so it ignores input for the first half second and while a key is held down. Of your keys,
+  it only uses those in `config.json`, as the reader could change the others.
 - The form for a server, in which you type its address, cannot read your comics or
   the addresses of other servers, and has no network.
 - The address is tried by a third process, which shows no window, cannot read your
@@ -75,6 +78,30 @@ there are only connections to that server: links and redirects to anywhere else
 are refused, certificates are always checked, and neither the log nor any
 message shows the server's address with its key. Comics from a server are kept in
 memory only, unless you download them.
+
+## Review of 2027-01-02
+
+This review was done by Claude, an AI model, for everything between commits `50ec3a2` and
+`aebd50b`: adding folders and servers in the program, comics outside the sandbox, and
+downloads. The threat model is that of the review below. The code outside the sandbox, the
+sandbox and the downloads were read closely; the interface only where it handles files,
+stored data or the log. There was no fuzzing and no test with a real server.
+
+No way was found for a comic or a server to take over the reader. The three findings are
+about what a reader could do that was taken over some other way. Each was reproduced, and has
+a test now.
+
+1. **The reader could interfere with other programs (medium, fixed).** Landlock does not
+   cover `prlimit`, `setpriority` or System V shared memory. From inside the sandbox, the
+   largest file that another program could write was set to 0 bytes. The filter now refuses
+   these calls and similar ones, apart from those about the reader's own process. This was
+   missed in the review below.
+2. **The reader could influence what is picked (medium to low, fixed).** The file picker used
+   the keys stored in `~/.local/state/cbzread`, where the reader can write. With "add this
+   folder" on the space bar, and the window opened while someone turned pages, one key press
+   added the folder that it started in. What the picker does now is described above.
+3. **A link hid cbzread's settings (low, fixed).** If `config.json` was a symbolic link, the
+   folder that it led to could be added to the library.
 
 ## Review of 2027-01-01
 

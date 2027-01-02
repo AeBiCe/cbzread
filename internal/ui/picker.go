@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/widget"
@@ -76,7 +78,8 @@ type Picker struct {
 	usual    button // goes for usualDir, if there is one
 	usualDir string
 	finished bool
-	scale    float32 // of the text
+	deaf     time.Time // until then, input is ignored
+	scale    float32   // of the text
 
 	mu    sync.Mutex // guards inbox
 	inbox []func()
@@ -127,9 +130,11 @@ func NewPicker(kind PickKind, start string, folders []string, invalidate func(),
 // SetUsual offers a folder with a button of its own, unless it is empty.
 func (p *Picker) SetUsual(dir string) { p.usualDir, p.usual.tip = dir, dir }
 
-// Configure sets the keys and the theme. It must be called before Layout.
+// Configure sets the keys and the theme. It must be called before Layout. Keys that the
+// user chose in the program do not count, as the reader stores those: one that was taken
+// over could give any key the meaning of adding a folder.
 func (p *Picker) Configure(config settings.Settings, stored progress.View, schemes Schemes) {
-	p.in.keys = keys.NewMap(config.Keys, stored.Keys)
+	p.in.keys = keys.NewMap(config.Keys)
 	s := config.Over(stored.Settings)
 	schemes.Chosen, schemes.name, p.scale = stored.Scheme, config.Theme, textScale(s.TextSize)
 	schemes.colors(s.Theme).use(p.th)
@@ -321,6 +326,29 @@ func (p *Picker) keys(gtx layout.Context) (typing bool) {
 	}
 }
 
+// settleTime is how long the window ignores input at first.
+const settleTime = 500 * time.Millisecond
+
+// listen turns off all input at first, and while a key from before is held down. The
+// window can appear at any time, and what the user presses then is not meant for it.
+func (p *Picker) listen(gtx layout.Context) layout.Context {
+	if p.deaf.IsZero() {
+		p.deaf = gtx.Now.Add(settleTime)
+	}
+	if !gtx.Now.Before(p.deaf) {
+		return gtx
+	}
+	for {
+		_, _, ok := pressed(gtx, key.Filter{Optional: key.ModCtrl | key.ModCommand | key.ModShift | key.ModAlt | key.ModSuper})
+		if !ok {
+			break
+		}
+		p.deaf = gtx.Now.Add(settleTime)
+	}
+	gtx.Execute(op.InvalidateCmd{At: p.deaf})
+	return gtx.Disabled()
+}
+
 // Layout handles input and draws one frame.
 func (p *Picker) Layout(gtx layout.Context) {
 	frames++
@@ -331,6 +359,7 @@ func (p *Picker) Layout(gtx layout.Context) {
 	for _, f := range inbox {
 		f()
 	}
+	gtx = p.listen(gtx)
 	gtx.Metric.PxPerSp *= p.scale
 	tipKeys = p.in.keys
 	typing := p.keys(gtx)

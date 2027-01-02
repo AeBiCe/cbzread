@@ -5,6 +5,9 @@
 keys can be changed in the settings, or with `"keys"` in the [config file](settings.md),
 where the first column is the name. `Esc` always goes back.
 
+The window to pick a file or folder only uses the keys in the config file, for
+[safety](../SECURITY.md).
+
 Nothing is highlighted until you move with the keys. The first one only shows where you
 are, and a click hides it again.
 
