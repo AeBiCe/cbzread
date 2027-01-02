@@ -27,14 +27,15 @@ import (
 type PickKind int
 
 const (
-	PickAny    PickKind = iota // a comic or a folder, to open it
-	PickFolder                 // one for the library
-	PickScheme                 // a file with colors
+	PickAny       PickKind = iota // a comic or a folder, to open it
+	PickFolder                    // one for the library
+	PickScheme                    // a file with colors
+	PickDownloads                 // a folder to save comics in
 )
 
 // Title is that of the window.
 func (k PickKind) Title() string {
-	return [...]string{"Open a comic, or add a folder", "Add a folder to the library", "Choose a color scheme"}[k]
+	return [...]string{"Open a comic, or add a folder", "Add a folder to the library", "Choose a color scheme", "Choose a folder for downloads"}[k]
 }
 
 // Takes reports whether a file can be picked.
@@ -186,7 +187,7 @@ func listFolder(dir string, kind PickKind) ([]pickable, error) {
 			folder = err == nil && info.IsDir()
 		}
 		// The comics in a folder show that it is the right one.
-		if folder || kind.Takes(name) || (kind == PickFolder && PickAny.Takes(name)) {
+		if folder || kind.Takes(name) || ((kind == PickFolder || kind == PickDownloads) && PickAny.Takes(name)) {
 			all = append(all, pickable{name, folder})
 		}
 	}
@@ -366,6 +367,9 @@ func (p *Picker) Layout(gtx layout.Context) {
 	if p.comics > 0 {
 		p.open.label += " (" + count(p.comics, "comic") + ")"
 	}
+	if p.kind == PickDownloads {
+		p.open.label = "Download to this folder"
+	}
 	last := row(&p.open)
 	if p.kind == PickScheme {
 		last = layout.Rigid(layout.Spacer{}.Layout)
@@ -416,6 +420,8 @@ func (p *Picker) Layout(gtx layout.Context) {
 			switch p.kind {
 			case PickFolder:
 				hint, here = "Go to the folder with your comics", ", and press %s to add it"
+			case PickDownloads:
+				hint, here = "Go to the folder for your downloads", ", and press %s to use it"
 			case PickScheme:
 				hint, here = "Click a base16 or base24 scheme to use it", ""
 			}

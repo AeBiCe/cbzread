@@ -60,7 +60,7 @@ func (p *session) pickDownloads() (reply, error) {
 	if p.settings.Downloads != "" {
 		return reply{}, errors.New("the folder for downloads is set in config.json")
 	}
-	path, err := p.pick(ui.PickFolder)
+	path, err := p.pick(ui.PickDownloads)
 	if err != nil || path == "" {
 		return reply{}, err
 	}
@@ -219,6 +219,7 @@ func (d *download) keep() (string, error) {
 // safeName turns a name from a server into that of a single file or folder, also for
 // file systems that come from Windows. It returns "" if nothing is left of it.
 func safeName(s string) string {
+	s = strings.ReplaceAll(s, ": ", " - ")
 	s = strings.Map(func(r rune) rune {
 		switch {
 		case strings.ContainsRune(`/\:`, r):

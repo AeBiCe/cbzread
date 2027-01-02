@@ -370,6 +370,13 @@ func TestPicker(t *testing.T) {
 	want("the button", home)
 
 	start()
+	p.kind = PickDownloads
+	d.settlePicker(p)
+	d.shot("picker-downloads")
+	if p.open.label != "Download to this folder" {
+		t.Errorf("the button says %q", p.open.label)
+	}
+	p.kind = PickAny
 	press("/")
 	p.filter.SetText("~/elsewhere")
 	press(key.NameReturn)

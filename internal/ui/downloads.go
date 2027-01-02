@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -194,13 +195,29 @@ func (a *App) nextDownload() {
 	})
 }
 
+// justNumber matches titles that do not say what the comic is.
+var justNumber = regexp.MustCompile(`(?i)^(?:(?:issue|chapter|volume|vol\.?|ch\.?|book|part) *)?#?[\d.]*$`)
+
+// downloadName is what to call the file: the name that the comic has on screen, with
+// that of its series. What the file is called on the server can be something else
+// entirely. That is only better if the title is just a number, of an unknown series.
+func downloadName(series, title, sent string) string {
+	switch {
+	case series != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(series)):
+		return series + " - " + title
+	case series == "" && sent != "" && justNumber.MatchString(title):
+		return sent
+	}
+	return title
+}
+
 // fetchFile runs in the background. It returns what the comic is known by, and its path.
 func (a *App) fetchFile(j *job) (id string, pages int, path string, err error) {
 	var to *NewFile
 	shown := time.Time{}
 	err = j.server.client.Download(j.ctx, j.entry, func(name string, size int64) (io.Writer, error) {
 		j.size.Store(size)
-		if to, err = a.host.NewDownload(j.series, name); err != nil {
+		if to, err = a.host.NewDownload(j.series, downloadName(j.series, j.entry.Info.Title, name)); err != nil {
 			return nil, err
 		}
 		return to, nil
@@ -350,6 +367,20 @@ func (j *job) percent() string {
 	return fmt.Sprintf("%d%%", done*100/size)
 }
 
+// downloadPart is how much of a comic has been downloaded, for drawPart. It reports
+// false if it is not being downloaded now.
+func (a *App) downloadPart(e opds.Entry) (float32, bool) {
+	j := a.jobOf(e)
+	if j == nil || j != a.downloads.queue[0] {
+		return 0, false
+	}
+	part := float32(0)
+	if size := j.size.Load(); size > 0 {
+		part = float32(j.done.Load()) / float32(size)
+	}
+	return min(max(part, 0.001), 0.999), true // There is a bar from start to end.
+}
+
 // downloadStatus says what is happening with a comic, or nothing.
 func (a *App) downloadStatus(e opds.Entry) string {
 	j := a.jobOf(e)
@@ -385,8 +416,6 @@ func (a *App) downloadLabel(e opds.Entry) string {
 	switch {
 	case a.host.NewDownload == nil || !e.Downloads():
 		return ""
-	case j != nil && j.percent() != "":
-		return "Stop (" + j.percent() + ")"
 	case j != nil:
 		return "Stop downloading"
 	case a.localCopy(e) != "":

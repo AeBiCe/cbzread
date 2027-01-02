@@ -47,6 +47,7 @@ type detailText struct {
 	status  string    // next to that
 	buttons []*button // after the main one
 	right   []*button // in the header
+	part    float32   // how much has been downloaded, for a bar on the cover
 }
 
 // layoutDetail draws a detail page. It returns the grid cell that was opened,
@@ -71,14 +72,16 @@ func (a *App) layoutDetail(gtx layout.Context, d *detail, text detailText,
 			box = pix.Fit(img.Size, image.Pt(max(view.X*2/5, 1), box.Y))
 		}
 		area := image.Rectangle{Max: box}.Add(image.Pt(margin, pad))
+		shown := area
 		if img != nil {
-			drawCover(gtx, img, area)
+			shown = drawCover(gtx, img, area)
 		} else {
 			fillShape(gtx, corners(gtx, area, coverRadius).Op(gtx.Ops), colPanel)
 			if err != nil {
 				a.textIn(gtx, area.Inset(gtx.Dp(8)), "Cannot show the cover", 14, colDim, 2)
 			}
 		}
+		drawPart(gtx, shown, text.part)
 		if area := image.Rect(area.Max.X+margin, pad, view.X-margin, top); !area.Empty() {
 			within(gtx, area, func(gtx layout.Context) { a.layoutText(gtx, d, text) })
 		}
@@ -540,6 +543,7 @@ func (a *App) layoutComic(gtx layout.Context) {
 		buttons: []*button{&a.mark},
 	}
 	if b.get != nil {
+		text.part, _ = a.downloadPart(b.entry())
 		if a.get.label = a.downloadLabel(b.entry()); a.get.label != "" {
 			text.buttons = append(text.buttons, &a.get)
 		}

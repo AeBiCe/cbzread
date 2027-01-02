@@ -43,7 +43,8 @@ Comics are streamed, so nothing has to be downloaded to read it. To keep a copy,
 `d` on a comic, or `D` for a whole series; there are buttons for both on their pages. The
 first time, cbzread asks for a folder, which becomes part of your library. The settings
 can change it, under "Library", or `"downloads": "~/Comics/Downloads"` in the config
-file. A series gets a folder of its own. The same key stops a download.
+file. A series gets a folder of its own, and the files have the names that the comics
+have on screen. The same key stops a download.
 
 - A small sign on the cover shows which comics you have. "Show download" goes to the copy,
   which starts at the page that you had reached on the server. From then on, the two each

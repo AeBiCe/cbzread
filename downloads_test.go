@@ -53,7 +53,7 @@ func TestDownloads(t *testing.T) {
 		{"", "a", "a (2).cbz"},
 		{"", "../../b", "-..-b.cbz"},
 		{"..", "", "Comic.cbz"},
-		{"S/T: 1", ".hidden\x00", "S-T- 1/hidden.cbz"},
+		{"S/T: 1", ".hidden\x00", "S-T - 1/hidden.cbz"},
 		{"", strings.Repeat("ü", 300), strings.Repeat("ü", 90) + ".cbz"},
 	} {
 		r, err := s.newDownload(c.series, c.name)

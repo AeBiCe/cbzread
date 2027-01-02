@@ -113,11 +113,11 @@ func TestDownload(t *testing.T) {
 	d.want("comic", viewComic, 0)
 	d.shot("download-comic")
 	d.tap(&d.a.get)
-	if v.picks != 1 || len(v.kept) != 1 || v.kept[0] != "Series 1/Issue 1" {
+	if v.picks != 1 || len(v.kept) != 1 || v.kept[0] != "Series 1/Series 1 - Issue #1" {
 		t.Fatalf("asked %d times, saved %q", v.picks, v.kept)
 	}
 	d.want("still the one on the server", viewComic, 0)
-	if d.a.get.label != "Show download" || d.a.notice.text != "Downloaded Issue 1" {
+	if d.a.get.label != "Show download" || d.a.notice.text != "Downloaded Series 1 - Issue #1" {
 		t.Errorf("%q, %q", d.a.get.label, d.a.notice.text)
 	}
 	d.shot("download-done")
@@ -144,7 +144,7 @@ func TestDownload(t *testing.T) {
 	}
 	k.mu.Unlock()
 	// A copy that is gone can be downloaded again.
-	os.Remove(filepath.Join(v.dir, "Series 1/Issue 2.cbz"))
+	os.Remove(filepath.Join(v.dir, "Series 1/Series 1 - Issue #2.cbz"))
 	d.a.rescan()
 	d.settle()
 	if got := d.a.downloadLabel(d.top().entries[1]); got != "Download" {
@@ -174,6 +174,16 @@ func TestStopDownload(t *testing.T) {
 		t.Errorf("%q, %q", got, d.a.getAll.label)
 	}
 	d.shot("downloading")
+	if part, ok := d.a.downloadPart(d.top().entries[0]); !ok || part < 0.4 || part > 0.6 {
+		t.Errorf("the bar shows %v, %v", part, ok)
+	}
+	d.press0(key.NameHome, key.NameReturn)
+	for range 50 {
+		d.frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	d.shot("downloading-comic")
+	d.press0("Q")
 	d.all()
 	if len(d.a.downloads.queue) != 0 || len(v.kept) != 0 || len(v.dropped) != 1 || d.a.notice.text != "Stopped downloading" {
 		t.Errorf("queue %d, saved %q, dropped %q, %q", len(d.a.downloads.queue), v.kept, v.dropped, d.a.notice.text)
@@ -260,5 +270,19 @@ func TestFacets(t *testing.T) {
 	d.tap(&d.a.facets)
 	if d.a.popup.items == nil {
 		t.Error("no menu")
+	}
+}
+
+func TestDownloadName(t *testing.T) {
+	for _, c := range []struct{ series, title, sent, want string }{
+		{"Saga", "Issue #1", "kavita_merged_c12", "Saga - Issue #1"},
+		{"Saga", "Saga #1: Start", "x", "Saga #1: Start"},
+		{"", "Issue #1", "Saga 001", "Saga 001"},
+		{"", "Issue #1", "", "Issue #1"},
+		{"", "3 - Saga: Issue #1", "x", "3 - Saga: Issue #1"},
+	} {
+		if got := downloadName(c.series, c.title, c.sent); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
 	}
 }
