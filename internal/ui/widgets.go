@@ -56,13 +56,14 @@ func clicks(gtx layout.Context, c *gesture.Click) bool {
 type button struct {
 	label string
 	// icon is drawn instead of the label. It may be nil.
-	icon    func(gtx layout.Context, r image.Rectangle, c color.NRGBA)
+	icon    icon
 	primary bool        // the main action of the page
 	small   bool        // as high as others, although it is primary
 	active  bool        // stands for what is being shown
 	more    bool        // opens a menu
 	plain   bool        // has no background; for what matters less
 	accent  bool        // has the accent color, but only in its text
+	tab     bool        // one of several places, with a line below the current one
 	action  keys.Action // what it does, if there is a key for that as well
 	click   gesture.Click
 	clicked bool // in the current frame
@@ -74,67 +75,101 @@ type button struct {
 	seen    time.Time // the last frame that it was in
 }
 
+// style is the size and weight of the label, and the room on either side of it.
+func (b *button) style() (unit.Sp, font.Weight, unit.Dp) {
+	switch {
+	case b.plain:
+		return 13, font.Medium, 6
+	case b.primary:
+		return 14, font.SemiBold, 20
+	case b.accent || b.tab:
+		return 14, font.SemiBold, 12
+	}
+	return 14, font.Medium, 14
+}
+
 func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
 	b.clicked, b.seen = clicks(gtx, &b.click), gtx.Now
 	gtx.Constraints.Min = image.Point{}
-	macro := op.Record(gtx.Ops)
-	l := material.Label(th, 14, b.label)
-	l.MaxLines = 1
-	inset := layout.Inset{Top: 6, Bottom: 6, Left: 14, Right: 14}
-	if b.primary {
-		l.Color, l.Font.Weight = colOnAccent, font.Bold
-	} else if b.accent {
-		l.Color, l.Font.Weight = colAccent, font.Bold
-	}
-	if b.primary && !b.small {
-		l.TextSize = 16
-		inset = layout.Inset{Top: 10, Bottom: 10, Left: 28, Right: 28}
-	}
-	if b.plain {
-		l.TextSize, l.Color = 13, colAccent
-		inset = layout.Inset{Top: 3, Bottom: 3, Left: 6, Right: 6}
-	}
-	dims := inset.Layout(gtx, l.Layout)
-	if b.more {
-		at := layout.FPt(image.Pt(dims.Size.X-gtx.Dp(4), dims.Size.Y/2))
-		dims.Size.X += gtx.Dp(moreWidth)
-		d := float32(gtx.Dp(4))
-		line(gtx, colDim, float32(gtx.Dp(2))*0.8, at.Add(f32.Pt(-d, -d/2)), at.Add(f32.Pt(0, d/2)), at.Add(f32.Pt(d, -d/2)))
-	}
-	call := macro.Stop()
-	if b.icon != nil {
-		// It is as high as with a label.
-		dims.Size.X = gtx.Dp(40)
-		macro := op.Record(gtx.Ops)
-		b.icon(gtx, center(image.Pt(gtx.Dp(16), gtx.Dp(16)), image.Rectangle{Max: dims.Size}), colText)
-		call = macro.Stop()
-	}
-	defer corners(gtx, image.Rectangle{Max: dims.Size}, 6).Push(gtx.Ops).Pop()
-	bg := colPanel
+	hovered := b.click.Hovered()
+	size := image.Pt(min(b.width(gtx, th), gtx.Constraints.Max.X), textDp(gtx, controlHeight))
 	switch {
-	case b.primary && b.click.Hovered():
-		bg = colAccentHover
-	case b.primary:
-		bg = colAccent
-	case b.plain && !b.click.Hovered():
-		bg = color.NRGBA{}
-	case b.click.Hovered() || b.active:
-		bg = colHover
+	case b.plain:
+		size.Y = textDp(gtx, 24)
+	case b.primary && !b.small:
+		size.Y = textDp(gtx, mainHeight)
 	}
-	paint.Fill(gtx.Ops, bg)
+	area := image.Rectangle{Max: size}
+	shape := corners(gtx, area, 6)
+	switch {
+	case b.primary && hovered:
+		fillShape(gtx, shape.Op(gtx.Ops), colAccentHover)
+	case b.primary:
+		fillShape(gtx, shape.Op(gtx.Ops), colAccent)
+	case !b.tab && (hovered || b.active):
+		fillShape(gtx, shape.Op(gtx.Ops), colHover)
+	}
+	c := colText
+	switch {
+	case b.tab && b.active:
+		// On the lower edge of the header.
+		y, side := size.Y+gtx.Dp(barPad), gtx.Dp(12)
+		fillRect(gtx, image.Rect(side, y-gtx.Dp(2), size.X-side, y), colAccent)
+		c = colTitle
+	case b.tab && !hovered:
+		c = colDim
+	case b.tab:
+	case b.primary:
+		c = colOnAccent
+	case b.accent || b.plain:
+		c = colAccent
+	case b.icon == nil:
+		outline(gtx, area, 6, colChosen)
+	case !hovered && !b.active:
+		c = colDim
+	}
+	defer b.showTip(gtx, th, size)
+	defer shape.Push(gtx.Ops).Pop()
 	pointer.CursorPointer.Add(gtx.Ops)
 	b.click.Add(gtx.Ops)
+	if b.icon != nil {
+		b.icon(gtx, center(image.Pt(gtx.Dp(iconSize), gtx.Dp(iconSize)), area), c)
+		return layout.Dimensions{Size: size}
+	}
+	text, weight, side := b.style()
+	room, x := size.X-2*gtx.Dp(side), gtx.Dp(side)
+	if b.more {
+		room -= gtx.Dp(moreWidth)
+		d, at := float32(gtx.Dp(4)), layout.FPt(image.Pt(size.X-x, size.Y/2))
+		line(gtx, colDim, float32(gtx.Dp(2))*0.8, at.Add(f32.Pt(-2*d, -d/2)), at.Add(f32.Pt(-d, d/2)), at.Add(f32.Pt(0, -d/2)))
+	}
+	l := material.Label(th, text, b.label)
+	l.MaxLines, l.Color, l.Font.Weight = 1, c, weight
+	lgtx := gtx
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(room, 1), size.Y)}
+	macro := op.Record(gtx.Ops)
+	dims := l.Layout(lgtx)
+	call := macro.Stop()
+	defer op.Offset(image.Pt(x, (size.Y-dims.Size.Y)/2)).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
-	b.showTip(gtx, th, dims.Size)
-	return dims
+	return layout.Dimensions{Size: size}
+}
+
+// outline draws a thin line just inside of r.
+func outline(gtx layout.Context, r image.Rectangle, radius unit.Dp, c color.NRGBA) {
+	shape := corners(gtx, r, radius)
+	defer shape.Push(gtx.Ops).Pop()
+	// Half of the line is outside the shape.
+	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(2 * max(gtx.Dp(1), 1))}.Op())
 }
 
 // width is how wide the button is, without drawing it.
 func (b *button) width(gtx layout.Context, th *material.Theme) int {
 	if b.icon != nil {
-		return gtx.Dp(40)
+		return textDp(gtx, controlHeight)
 	}
-	w := labelWidth(gtx, th, 14, b.label) + gtx.Dp(28)
+	text, weight, side := b.style()
+	w := labelWidth(gtx, th, text, b.label, weight) + 2*gtx.Dp(side)
 	if b.more {
 		w += gtx.Dp(moreWidth)
 	}
@@ -147,7 +182,7 @@ func textDp(gtx layout.Context, v unit.Dp) int {
 }
 
 // moreWidth is the room for the sign that a button opens a menu.
-const moreWidth = unit.Dp(10)
+const moreWidth = unit.Dp(16)
 
 func labelWidth(gtx layout.Context, th *material.Theme, size unit.Sp, s string, weight ...font.Weight) int {
 	if s == "" {
@@ -207,7 +242,7 @@ func (a *App) header(gtx layout.Context, title, status string, left, right []*bu
 // headerWith can have the title in the middle of the header, or as close to that as
 // the buttons allow.
 func (a *App) headerWith(gtx layout.Context, title, status string, middle bool, left, right []*button) layout.Dimensions {
-	return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: barPad, Bottom: barPad, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		room := min(labelWidth(gtx, a.th, 18, title), gtx.Dp(160)) + gtx.Dp(20)
 		status, left, right := a.makeRoom(gtx, room, status, left, right)
 		var row []layout.FlexChild

@@ -7,8 +7,6 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/widget/material"
 
@@ -84,9 +82,7 @@ func (a *App) layoutEnd(gtx layout.Context) {
 	})
 	call := macro.Stop()
 	defer op.Offset(view.Sub(dims.Size).Div(2)).Push(gtx.Ops).Pop()
-	shape := corners(gtx, image.Rectangle{Max: dims.Size}, 10)
-	fillShape(gtx, shape.Op(gtx.Ops), colBg)
-	paint.FillShape(gtx.Ops, colDim, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
+	shape := floating(gtx, image.Rectangle{Max: dims.Size}, 12)
 	area := shape.Push(gtx.Ops)
 	event.Op(gtx.Ops, &a.reader.cardTag) // Keep clicks from reaching the page.
 	call.Add(gtx.Ops)

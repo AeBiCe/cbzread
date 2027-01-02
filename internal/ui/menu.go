@@ -116,7 +116,7 @@ func (a *App) layoutMenu(gtx layout.Context) {
 	for len(m.clicks) < len(items) {
 		m.clicks = append(m.clicks, new(gesture.Click))
 	}
-	line, pad, top := textDp(gtx, 30), gtx.Dp(6), gtx.Dp(26)+textDp(gtx, 24)
+	line, pad, top := textDp(gtx, 30), gtx.Dp(6), headerHeight(gtx)+gtx.Dp(8)
 	w := min(textDp(gtx, 290), view.X)
 	h := min(len(items)*line+2*pad, view.Y-top-pad)
 	if h <= 2*pad {
@@ -127,9 +127,7 @@ func (a *App) layoutMenu(gtx layout.Context) {
 		x = max(view.X-w-gtx.Dp(12), 0)
 	}
 	r := image.Rect(x, top, x+w, top+h)
-	shape := corners(gtx, r, 8)
-	fillShape(gtx, shape.Op(gtx.Ops), colPanel)
-	paint.FillShape(gtx.Ops, colDim, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
+	floating(gtx, r, 10)
 	within(gtx, r.Inset(pad), func(gtx layout.Context) {
 		event.Op(gtx.Ops, &m.inside) // Keep clicks from reaching the scrim.
 		if pos := &m.list.Position; m.sel >= 0 && pos.Count > 0 {
@@ -169,7 +167,7 @@ func (a *App) layoutMenu(gtx layout.Context) {
 				label(gtx.Dp(8), 12, it.label, false)
 			} else {
 				if m.clicks[i].Hovered() || i == m.sel {
-					paint.Fill(gtx.Ops, colHover)
+					paint.Fill(gtx.Ops, colLine)
 				}
 				if it.active {
 					dot := gtx.Dp(7)

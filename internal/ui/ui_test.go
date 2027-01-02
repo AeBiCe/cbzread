@@ -1033,7 +1033,7 @@ func TestBarsAreOnTop(t *testing.T) {
 
 func TestTips(t *testing.T) {
 	d := openReader(t)
-	d.queue(mouse(pointer.Move, 0, 950, 26))
+	d.queue(mouse(pointer.Move, 0, 983, 26))
 	d.now = d.now.Add(time.Second)
 	d.frame()
 	d.frame()

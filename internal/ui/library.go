@@ -329,7 +329,7 @@ func (a *App) zoomCovers(gtx layout.Context, g *grid, typing bool) {
 // status on the right. In a narrow window the search bar is below the rest. The pin
 // button is there if this can be pinned.
 func (a *App) libraryHeader(gtx layout.Context, left layout.Widget, status string, search, typing, pin bool) layout.Dimensions {
-	return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: barPad, Bottom: barPad, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		width := gtx.Constraints.Max.X
 		part := func(w int, side layout.Direction, in layout.Widget) layout.FlexChild {
 			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -467,7 +467,7 @@ func (a *App) pickFile() { a.addFolder(a.host.Choose) }
 
 func searchBar(gtx layout.Context, th *material.Theme, field *widget.Editor, hint string, typing bool) layout.Dimensions {
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Top: 7, Bottom: 7, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Top: 10, Bottom: 9, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		e := material.Editor(th, field, hint)
 		e.TextSize, e.HintColor = unit.Sp(14), colDim
 		e.SelectionColor = colSelection

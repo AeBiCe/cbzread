@@ -12,6 +12,8 @@ import (
 // colors has one for each purpose.
 type colors struct {
 	bg, panel, hover, title, text, dim color.NRGBA
+	raised, line, chosen               color.NRGBA // what floats, thin lines, and what is chosen
+	page                               color.NRGBA // around the pages of a comic
 	accent, accentHover, onAccent      color.NRGBA
 }
 
@@ -21,12 +23,14 @@ func rgb(c uint32) color.NRGBA {
 
 var (
 	darkColors = colors{
-		bg: rgb(0x18181b), panel: rgb(0x27272a), hover: rgb(0x37373d), title: rgb(0xffffff), text: rgb(0xe4e4e7), dim: rgb(0xa1a1aa),
+		bg: rgb(0x18181b), panel: rgb(0x222226), hover: rgb(0x2a2a2f), title: rgb(0xfafafa), text: rgb(0xe4e4e7), dim: rgb(0xa1a1aa),
 		accent: rgb(0xf59e0b), accentHover: rgb(0xfbbf24), onAccent: rgb(0x18181b),
+		raised: rgb(0x222226), line: rgb(0x2f2f35), chosen: rgb(0x3a3a41), page: rgb(0x0e0e10),
 	}
 	lightColors = colors{
-		bg: rgb(0xfafafa), panel: rgb(0xe9e9ec), hover: rgb(0xd4d4d8), title: rgb(0x09090b), text: rgb(0x27272a), dim: rgb(0x5b5b64),
+		bg: rgb(0xfafafa), panel: rgb(0xe9e9ec), hover: rgb(0xe0e0e4), title: rgb(0x09090b), text: rgb(0x27272a), dim: rgb(0x5b5b64),
 		accent: rgb(0xb45309), accentHover: rgb(0x92400e), onAccent: rgb(0xffffff),
+		raised: rgb(0xffffff), line: rgb(0xdedee2), chosen: rgb(0xcfcfd5), page: rgb(0xe9e9ec),
 	}
 )
 
@@ -34,12 +38,14 @@ var (
 var (
 	colBg, colPanel, colHover, colTitle, colText, colDim color.NRGBA
 	colAccent, colAccentHover, colOnAccent, colSelection color.NRGBA
+	colRaised, colLine, colChosen, colPage               color.NRGBA
 )
 
 func (c colors) use(th *material.Theme) {
 	colBg, colPanel, colHover, colTitle, colText, colDim = c.bg, c.panel, c.hover, c.title, c.text, c.dim
 	colAccent, colAccentHover, colOnAccent, colSelection = c.accent, c.accentHover, c.onAccent, c.accent
 	colSelection.A = 0x60
+	colRaised, colLine, colChosen, colPage = c.raised, c.line, c.chosen, c.page
 	th.Palette = material.Palette{Bg: c.bg, Fg: c.text, ContrastBg: c.accent, ContrastFg: c.onAccent}
 }
 
@@ -61,6 +67,10 @@ func fromScheme(p theme.Palette) colors {
 	c.text = readable(base(5), c.bg, far, 7)
 	c.title = c.text
 	c.dim = readable(readable(base(4), c.bg, c.text, 4.5), c.hover, far, 4.5)
+	c.raised, c.line, c.chosen = c.panel, mix(c.panel, c.text, 0.08), mix(c.panel, c.text, 0.14)
+	if c.page = mix(c.bg, black, 0.4); far == black {
+		c.page = mix(c.bg, black, 0.07)
+	}
 	c.accent = readable(base(13), c.bg, c.text, 3)
 	c.accentHover = mix(c.accent, c.text, 0.25)
 	if c.onAccent = better(c.accent, c.bg, c.text); contrast(c.accent, c.onAccent) < 4.5 {

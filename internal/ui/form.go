@@ -6,11 +6,9 @@ import (
 	"strings"
 	"sync"
 
-	"gioui.org/font/gofont"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -63,8 +61,7 @@ type ServerForm struct {
 // NewServerForm starts with what is known already. To save, it calls save in the
 // background, and close when the user is done.
 func NewServerForm(d ServerDraft, invalidate func(), save func(ServerDraft) ServerResult, close func()) *ServerForm {
-	th := material.NewTheme()
-	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
+	th := newTheme()
 	f := &ServerForm{
 		th: th, invalidate: invalidate, save: save, close: close, scale: 1, draft: d, useCommand: d.Command != "",
 		byAddress: button{label: "The address"}, byCommand: button{label: "A command that prints it"}, http: button{},

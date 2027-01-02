@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gioui.org/font/gofont"
 	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -22,7 +21,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
@@ -182,17 +180,16 @@ type App struct {
 // is found, its page is shown straight away, or the comic itself if roots names
 // its file rather than a folder.
 func New(roots []string, store *progress.Store, host Host) *App {
-	th := material.NewTheme()
-	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
+	th := newTheme()
 	a := &App{
 		host: host, th: th, progress: store, scanning: true,
-		back: button{label: "Back", action: keys.Back}, exit: button{label: "Exit", action: keys.Back}, thumbs: button{label: "Thumbnails", action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
-		full: button{icon: fourCorners, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
+		back: button{label: "Back", icon: iconBack, action: keys.Back}, exit: button{label: "Exit", action: keys.Back}, thumbs: button{label: "Thumbnails", icon: iconPages, action: keys.Thumbnails, drop: 4}, shift: button{label: "Shift pairs", action: keys.ShiftPairs, drop: 6},
+		full: button{icon: iconFull, tip: "Full screen", action: keys.Fullscreen, drop: 2}, roots: roots, search: newSearch(),
 		source: -1, local: button{label: "Local"}, dismiss: button{label: "Hide all", action: keys.Dismiss},
-		previous: button{label: "Previous issue", action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
-		open:     button{icon: drawFolder, tip: "Open a comic, or add a folder", action: keys.Open, drop: 4},
-		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: bars, action: keys.Menu},
-		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: arrowRound, tip: "Look for changes", action: keys.Refresh, drop: 5},
+		previous: button{label: "Previous issue", icon: iconPrevious, action: keys.PreviousIssue, drop: 5}, next: button{label: "Next issue", icon: iconNext, action: keys.NextIssue, drop: 3}, nextIssue: button{primary: true},
+		open:     button{icon: iconFolder, tip: "Open a comic, or add a folder", action: keys.Open, drop: 4},
+		allTiles: button{plain: true}, showAll: button{label: "Show all series", primary: true}, tabList: button{more: true, tip: "Libraries"}, pin: button{action: keys.Pin, drop: 3}, problemsTab: button{action: keys.Problems, drop: 2}, menu: button{icon: iconMenu, tip: "Menu", action: keys.Menu},
+		retry: button{label: "Try again", primary: true, action: keys.Refresh}, refreshing: button{icon: iconRefresh, tip: "Look for changes", action: keys.Refresh, drop: 5},
 		resume: grid{tiles: true}, lib: newLibrary(), unpinned: map[string]bool{}, tools: map[string]*folderTools{},
 	}
 	if bubbles.Available {

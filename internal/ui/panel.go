@@ -131,9 +131,7 @@ func (a *App) layoutPanel(gtx layout.Context) {
 		return
 	}
 	r := center(size, image.Rectangle{Max: view})
-	shape := corners(gtx, r, 10)
-	fillShape(gtx, shape.Op(gtx.Ops), colBg)
-	paint.FillShape(gtx.Ops, colHover, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
+	floating(gtx, r, 12)
 	within(gtx, r, func(gtx layout.Context) {
 		event.Op(gtx.Ops, &p.inside) // Keep clicks from reaching the scrim.
 		title, status, right := "Keys", "", []*button{&p.other, &p.close}
@@ -737,7 +735,7 @@ func (a *App) layoutChips(gtx layout.Context, row int, chips []chip, all bool, d
 		}
 		at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 		shape := corners(gtx, image.Rectangle{Max: dims.Size}, 6)
-		bg := colPanel
+		bg := colBg
 		if c.active {
 			bg = colAccent
 		} else if click.Hovered() {

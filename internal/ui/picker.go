@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"gioui.org/font"
-	"gioui.org/font/gofont"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/paint"
@@ -94,8 +93,7 @@ type shortcut struct {
 // offered to go to directly. Once the user has chosen, done is called with the
 // path, or with nothing if they changed their mind.
 func NewPicker(kind PickKind, start string, folders []string, invalidate func(), done func(string)) *Picker {
-	th := material.NewTheme()
-	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
+	th := newTheme()
 	p := &Picker{
 		scale: 1,
 		kind:  kind, th: th, in: keyInput{keys: keys.NewMap()}, invalidate: invalidate, done: done, filter: newSearch(),

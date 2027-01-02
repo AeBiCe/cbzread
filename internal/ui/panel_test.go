@@ -146,15 +146,15 @@ func TestSettingsTabs(t *testing.T) {
 	}
 	d.shot("settings-keys-reading")
 	// With the mouse, a row shows its Add button once the pointer is on it.
-	d.click(700, 232)
+	d.click(700, 262)
 	if d.a.panel.asking != "" {
 		t.Error("Add was there without the pointer")
 	}
-	d.queue(mouse(pointer.Move, 0, 300, 232))
+	d.queue(mouse(pointer.Move, 0, 300, 262))
 	d.frame()
 	d.frame()
 	d.shot("settings-hover")
-	d.click(560, 232)
+	d.click(560, 262)
 	if d.a.panel.asking != keys.OnePage {
 		t.Errorf("asking for %q", d.a.panel.asking)
 	}

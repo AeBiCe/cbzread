@@ -1025,9 +1025,10 @@ func (a *App) tabs(gtx layout.Context) layout.Dimensions {
 	if len(tabs) == 1 {
 		return a.title(gtx, a.tab(tabs[0]).label)
 	}
-	room := -gtx.Dp(8)
+	room := 0
 	for _, i := range tabs {
-		room += a.tab(i).width(gtx, a.th) + gtx.Dp(8)
+		a.tab(i).tab = true
+		room += a.tab(i).width(gtx, a.th)
 	}
 	if b := &a.tabList; room > gtx.Constraints.Max.X {
 		b.label = a.tab(a.source).label
@@ -1042,11 +1043,7 @@ func (a *App) tabs(gtx layout.Context) layout.Dimensions {
 	for _, i := range tabs {
 		b := a.tab(i)
 		b.active = i == a.source
-		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return b.layout(gtx, a.th)
-			})
-		}))
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, a.th) }))
 	}
 	dims := layout.Flex{}.Layout(gtx, row...)
 	for _, i := range tabs {

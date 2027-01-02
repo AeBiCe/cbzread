@@ -1,0 +1,66 @@
+package ui
+
+import (
+	"image"
+	"image/color"
+	"math"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+)
+
+// icon draws a sign in r.
+type icon func(gtx layout.Context, r image.Rectangle, c color.NRGBA)
+
+// iconGrid is the size of the square that icons are drawn on.
+const iconGrid = 20
+
+// strokes makes an icon of lines, which all have the same width. Each has the x and
+// y of its points, on the grid.
+func strokes(lines ...[]float32) icon {
+	return func(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
+		scale, from := float32(r.Dx())/iconGrid, layout.FPt(r.Min)
+		for _, l := range lines {
+			var p clip.Path
+			p.Begin(gtx.Ops)
+			for i := 0; i+1 < len(l); i += 2 {
+				if at := from.Add(f32.Pt(l[i], l[i+1]).Mul(scale)); i == 0 {
+					p.MoveTo(at)
+				} else {
+					p.LineTo(at)
+				}
+			}
+			paint.FillShape(gtx.Ops, c, clip.Stroke{Path: p.End(), Width: 1.6 * scale}.Op())
+		}
+	}
+}
+
+// square is a rectangle for strokes. It starts on a side, so that all of its corners
+// are joined.
+func square(x0, y0, x1, y1 float32) []float32 {
+	return []float32{x0 + 1, y0, x1, y0, x1, y1, x0, y1, x0, y0, x0 + 1, y0}
+}
+
+var (
+	iconBack     = strokes([]float32{12, 4, 6, 10, 12, 16})
+	iconMenu     = strokes([]float32{3, 6, 17, 6}, []float32{3, 10, 17, 10}, []float32{3, 14, 17, 14})
+	iconPages    = strokes(square(3.5, 3.5, 8.5, 8.5), square(11.5, 3.5, 16.5, 8.5), square(3.5, 11.5, 8.5, 16.5), square(11.5, 11.5, 16.5, 16.5))
+	iconPrevious = strokes([]float32{13, 4.5, 7.5, 10, 13, 15.5}, []float32{5, 4.5, 5, 15.5})
+	iconNext     = strokes([]float32{7, 4.5, 12.5, 10, 7, 15.5}, []float32{15, 4.5, 15, 15.5})
+	iconFull     = strokes([]float32{3.5, 7.5, 3.5, 3.5, 7.5, 3.5}, []float32{12.5, 3.5, 16.5, 3.5, 16.5, 7.5}, []float32{16.5, 12.5, 16.5, 16.5, 12.5, 16.5}, []float32{7.5, 16.5, 3.5, 16.5, 3.5, 12.5})
+	iconFolder   = strokes([]float32{3, 4.5, 7.5, 4.5, 9.5, 6.5, 17.5, 6.5, 17.5, 15.5, 2.5, 15.5, 2.5, 4.5, 3, 4.5})
+	iconRefresh  = strokes(mostOfCircle(), []float32{16, 3, 16, 6.5, 12.5, 6.5})
+)
+
+// mostOfCircle goes clockwise from the right to the top right.
+func mostOfCircle() []float32 {
+	const to, n = 1.76 * math.Pi, 40
+	var l []float32
+	for i := range n + 1 {
+		sin, cos := math.Sincos(to * float64(i) / n)
+		l = append(l, float32(10+6*cos), float32(10+6*sin))
+	}
+	return l
+}

@@ -6,8 +6,6 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/widget/material"
 
 	"cbzread/internal/keys"
@@ -68,9 +66,7 @@ func (b *button) showTip(gtx layout.Context, th *material.Theme, size image.Poin
 		at.X = size.X - dims.Size.X
 	}
 	move := op.Offset(at).Push(gtx.Ops)
-	shape := corners(gtx, image.Rectangle{Max: dims.Size}, 5)
-	fillShape(gtx, shape.Op(gtx.Ops), colPanel)
-	paint.FillShape(gtx.Ops, colDim, clip.Stroke{Path: shape.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
+	floating(gtx, image.Rectangle{Max: dims.Size}, 6)
 	label.Add(gtx.Ops)
 	move.Pop()
 	op.Defer(gtx.Ops, macro.Stop())
