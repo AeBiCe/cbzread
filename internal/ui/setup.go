@@ -291,9 +291,6 @@ func (a *App) libraryRows() []settingsRow {
 			{label: "Server…", do: func() { a.change(a.host.AddServer, 0, nil) }},
 		}}}, rows...)
 	}
-	if len(a.servers) > 0 && a.host.PickDownloads != nil {
-		rows = append(rows, a.downloadRow())
-	}
 	var sorts []chip
 	for i, label := range sortNames {
 		sorts = append(sorts, chip{label: label, active: a.sortBy() == settings.Sorts[i], do: func() { a.setSort(settings.Sorts[i]) }})

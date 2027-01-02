@@ -60,27 +60,70 @@ func (p *session) pickDownloads() (reply, error) {
 	if p.settings.Downloads != "" {
 		return reply{}, errors.New("the folder for downloads is set in config.json")
 	}
-	path, err := p.pick(ui.PickDownloads)
+	path, err := p.pick(ui.PickDownloads, p.downloadsTo(), "")
 	if err != nil || path == "" {
 		return reply{}, err
 	}
 	return p.setDownloads(path)
 }
 
-func (p *session) setDownloads(path string) (reply, error) {
+// pickOnce lets the user pick a folder for the next downloads only. The reader gets a
+// number for it, which is 0 for the usual one. It does not become part of the library.
+func (p *session) pickOnce() (reply, error) {
+	usual := p.downloadsTo()
+	p.mu.Lock()
+	start := p.onceFrom
+	p.mu.Unlock()
+	if start == "" {
+		start = usual
+	}
+	path, err := p.pick(ui.PickDownloads, start, usual)
+	if err != nil || path == "" {
+		return reply{}, err
+	}
+	return p.allowOnce(path, usual)
+}
+
+func (p *session) allowOnce(path, usual string) (reply, error) {
+	if path == usual {
+		return reply{Folder: path}, nil
+	}
+	if err := canSave(path); err != nil {
+		return reply{}, err
+	}
+	p.mu.Lock()
+	p.onceFrom = path
+	p.mu.Unlock()
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	i := slices.Index(p.once, path)
+	if i < 0 {
+		i = len(p.once)
+		p.once = append(p.once, path)
+	}
+	return reply{Folder: path, Index: i + 1}, nil
+}
+
+// canSave reports why files cannot be made in a folder, if so.
+func canSave(path string) error {
 	root, err := os.OpenRoot(path)
 	if err != nil {
-		return reply{}, err
+		return err
 	}
 	defer root.Close()
 	test := "cbzread-" + rand.Text()
 	f, err := root.OpenFile(test, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return reply{}, fmt.Errorf("cbzread cannot save anything in %s: %w", path, reason(err))
+		return fmt.Errorf("cbzread cannot save anything in %s: %w", path, reason(err))
 	}
 	f.Close()
-	root.Remove(test)
+	return root.Remove(test)
+}
 
+func (p *session) setDownloads(path string) (reply, error) {
+	if err := canSave(path); err != nil {
+		return reply{}, err
+	}
 	r := reply{Folder: path, Index: -1}
 	added, _, err := config.LoadAdded(p.added)
 	if err != nil {
@@ -107,13 +150,20 @@ func reason(err error) error {
 }
 
 // newDownload makes a file for a comic, in a folder for its series if there is one.
-func (p *session) newDownload(series, name string) (reply, error) {
+// where is 0 for the usual place, or comes from pickOnce.
+func (p *session) newDownload(where int, series, name string) (reply, error) {
 	to := p.downloadsTo()
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	if where != 0 {
+		if where < 0 || where > len(p.once) {
+			return reply{}, errors.New("there is no such folder")
+		}
+		to = p.once[where-1]
+	}
 	if to == "" {
 		return reply{}, errors.New("there is no folder for downloads")
 	}
-	p.saving.Lock()
-	defer p.saving.Unlock()
 	if p.downloads == nil {
 		return reply{}, errors.New("cbzread is closing")
 	}
@@ -238,8 +288,8 @@ func safeName(s string) string {
 }
 
 // newDownload is the reader's side of it.
-func (l *link) newDownload(series, name string) (*ui.NewFile, error) {
-	a, err := l.ask(request{Do: doNewDownload, Series: short(series), Name: short(name)})
+func (l *link) newDownload(where int, series, name string) (*ui.NewFile, error) {
+	a, err := l.ask(request{Do: doNewDownload, Index: where, Series: short(series), Name: short(name)})
 	if err != nil {
 		return nil, err
 	}

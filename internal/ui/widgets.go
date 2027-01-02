@@ -94,6 +94,9 @@ type button struct {
 	action  keys.Action // what it does, if there is a key for that as well
 	click   pressable
 	clicked bool // in the current frame
+	// part is how much is done of what the button stopped or started, from 0 to 1. Unless
+	// it is 0, a bar below the label shows it.
+	part float32
 	// tip is shown while the pointer rests on the button, in place of the label.
 	tip     string
 	end     bool // it is at the right edge of the window
@@ -218,7 +221,13 @@ func (b *button) layout(gtx layout.Context, th *material.Theme) layout.Dimension
 	macro := op.Record(gtx.Ops)
 	dims := l.Layout(lgtx)
 	call := macro.Stop()
-	defer op.Offset(image.Pt(x, (size.Y-dims.Size.Y)/2)).Push(gtx.Ops).Pop()
+	y := (size.Y - dims.Size.Y) / 2
+	if b.part > 0 {
+		h, in := gtx.Dp(4), gtx.Dp(7)
+		y = max((size.Y-in-h-dims.Size.Y)/2, 0)
+		drawBar(gtx, image.Rect(gtx.Dp(side), size.Y-in-h, size.X-gtx.Dp(side), size.Y-in), b.part, colChosen, colAccent)
+	}
+	defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: size}
 }

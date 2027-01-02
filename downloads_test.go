@@ -26,7 +26,7 @@ func under(dir string) []string {
 
 func TestDownloads(t *testing.T) {
 	s := testSession(t)
-	if _, err := s.newDownload("", "a"); err == nil {
+	if _, err := s.newDownload(0, "", "a"); err == nil {
 		t.Error("saved something before the user picked a folder")
 	}
 	dir := t.TempDir()
@@ -56,7 +56,7 @@ func TestDownloads(t *testing.T) {
 		{"S/T: 1", ".hidden\x00", "S-T - 1/hidden.cbz"},
 		{"", strings.Repeat("ü", 300), strings.Repeat("ü", 90) + ".cbz"},
 	} {
-		r, err := s.newDownload(c.series, c.name)
+		r, err := s.newDownload(0, c.series, c.name)
 		if err != nil {
 			t.Errorf("%q: %v", c, err)
 			continue
@@ -74,32 +74,59 @@ func TestDownloads(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, "a.cbz")); string(data) != "mine" {
 		t.Error("replaced a file")
 	}
-	if _, err := s.newDownload("link", "a"); err == nil || len(under(other)) != 0 {
+	if _, err := s.newDownload(0, "link", "a"); err == nil || len(under(other)) != 0 {
 		t.Error("a link led out of the folder")
 	}
 
 	// There is a limit, and nothing incomplete is left at the end.
 	before := under(dir)
 	for range mostDownloads {
-		if r, err := s.newDownload("New", "c"); err != nil {
+		if r, err := s.newDownload(0, "New", "c"); err != nil {
 			t.Error(err)
 		} else {
 			r.file.Close()
 		}
 	}
-	if _, err := s.newDownload("New", "c"); err == nil {
+	if _, err := s.newDownload(0, "New", "c"); err == nil {
 		t.Error("there is no limit")
 	}
 	s.dropDownloads()
 	if got := under(dir); !slices.Equal(got, before) {
 		t.Errorf("left behind: %q", got)
 	}
-	if _, err := s.newDownload("", "c"); err == nil {
+	if _, err := s.newDownload(0, "", "c"); err == nil {
 		t.Error("saved something after the end")
 	}
 
-	// A folder that is no longer in the library is not used.
+	// The user can also pick another folder for some of them.
 	s = s.load()
+	usb := t.TempDir()
+	if _, err := s.newDownload(1, "", "a"); err == nil {
+		t.Error("saved something in a folder that nobody picked")
+	}
+	if r, err := s.allowOnce(dir, dir); err != nil || r.Index != 0 {
+		t.Error(r, err)
+	}
+	for range 2 {
+		if r, err := s.allowOnce(usb, dir); err != nil || r.Index != 1 || r.Folder != usb {
+			t.Error(r, err)
+		}
+	}
+	if r, err := s.newDownload(1, "", "a"); err != nil {
+		t.Error(err)
+	} else if got, err := s.endDownload(r.Index, true); err != nil || got.Folder != filepath.Join(usb, "a.cbz") {
+		t.Error(got, err)
+	}
+	if s.downloadsTo() != dir || slices.Contains(s.load().setup.Folders, usb) {
+		t.Error("it was for once, but stays")
+	}
+	for _, i := range []int{-1, 2} {
+		if _, err := s.newDownload(i, "", "a"); err == nil {
+			t.Error("saved something in folder ", i)
+		}
+	}
+
+	// A folder that is no longer in the library is not used.
 	s.change(func(a *config.Added) error { a.Folders = nil; return nil })
 	if got := s.downloadsTo(); got != "" {
 		t.Errorf("still %q", got)

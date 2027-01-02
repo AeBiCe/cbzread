@@ -50,12 +50,14 @@ type session struct {
 	// The parent's mu guards these as well. folders are those of the library, also
 	// the ones that were removed or added since the reader started. It cannot open the
 	// latter itself; granted has them by their index.
-	folders []string
-	granted map[int]*os.Root
+	folders  []string
+	granted  map[int]*os.Root
+	onceFrom string // where the picker for a single download starts, if not at the usual folder
 
 	saving       sync.Mutex        // guards the following
 	downloads    map[int]*download // nil once the reader has ended
 	lastDownload int
+	once         []string // the folders picked for some downloads only
 	made         []string // the folders that were made for downloads
 }
 
@@ -241,7 +243,7 @@ func (p *session) do(r request) (reply, error) {
 		p.again.Store(true)
 		return reply{}, nil
 	case doOpen:
-		path, err := p.pick(ui.PickAny)
+		path, err := p.pick(ui.PickAny, "", "")
 		if err != nil || path == "" {
 			return reply{}, err
 		}
@@ -250,7 +252,7 @@ func (p *session) do(r request) (reply, error) {
 		}
 		return p.addFolder(path)
 	case doAddFolder:
-		path, err := p.pick(ui.PickFolder)
+		path, err := p.pick(ui.PickFolder, "", "")
 		if err != nil || path == "" {
 			return reply{}, err
 		}
@@ -300,8 +302,10 @@ func (p *session) do(r request) (reply, error) {
 		return reply{file: f}, err
 	case doDownloads:
 		return p.pickDownloads()
+	case doDownloadOnce:
+		return p.pickOnce()
 	case doNewDownload:
-		return p.newDownload(r.Series, r.Name)
+		return p.newDownload(r.Index, r.Series, r.Name)
 	case doKeepDownload, doDropDownload:
 		return p.endDownload(r.Index, r.Do == doKeepDownload)
 	case doAddServer:
@@ -313,7 +317,7 @@ func (p *session) do(r request) (reply, error) {
 		c, err := p.tinty.Scheme(r.Name)
 		return schemeReply(c, err)
 	case doSchemeFile:
-		path, err := p.pick(ui.PickScheme)
+		path, err := p.pick(ui.PickScheme, "", "")
 		if err != nil || path == "" {
 			return reply{}, err
 		}
@@ -510,14 +514,18 @@ func (p *session) dialog(role string, r sandbox.Rules, s setup) (*os.File, func(
 }
 
 // pick lets the user choose a file or a folder, and returns its path. That is
-// empty if the user changed their mind.
-func (p *session) pick(kind ui.PickKind) (string, error) {
+// empty if the user changed their mind. It starts in the folder start, or else where the
+// user was the last time. usual is a folder to offer with a button of its own, if any.
+func (p *session) pick(kind ui.PickKind, start, usual string) (string, error) {
 	r := rules(p.exe, setup{}, nil)
 	r.List = []string{"/"} // It can see all names, but not what is in the files.
 	p.mu.Lock()
 	from := p.from
 	p.mu.Unlock()
-	conn, wait, err := p.dialog(asPicker, r, setup{Roots: p.settings.Folders, Start: from, Pick: kind})
+	if start != "" {
+		from = start
+	}
+	conn, wait, err := p.dialog(asPicker, r, setup{Roots: p.settings.Folders, Start: from, Pick: kind, Downloads: usual})
 	if err != nil {
 		return "", err
 	}
@@ -537,6 +545,9 @@ func (p *session) pick(kind ui.PickKind) (string, error) {
 	file := info.Mode().IsRegular() && kind.Takes(c.Path)
 	if !filepath.IsAbs(c.Path) || !(file || (info.IsDir() && kind != ui.PickScheme)) {
 		return "", errors.New("this cannot be opened")
+	}
+	if kind == ui.PickDownloads {
+		return c.Path, nil // The comics that the user looks for next are not there.
 	}
 	if p.setFrom(c.Path); file {
 		p.setFrom(filepath.Dir(c.Path))

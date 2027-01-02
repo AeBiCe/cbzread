@@ -37,6 +37,7 @@ const (
 	lookTab = iota
 	readingTab
 	libraryTab
+	downloadsTab
 	keysTab
 	settingsTabs
 )
@@ -74,7 +75,7 @@ type panel struct {
 func (a *App) openPanel(kind panelKind) {
 	a.panel = panel{
 		field: newSearch(),
-		tabs:  [settingsTabs]button{{label: "Look", item: true}, {label: "Reading", item: true}, {label: "Library", item: true}, {label: "Keys", item: true}}, tab: a.panel.tab, group: a.panel.group,
+		tabs:  [settingsTabs]button{{label: "Look", item: true}, {label: "Reading", item: true}, {label: "Library", item: true}, {label: "Downloads", item: true}, {label: "Keys", item: true}}, tab: a.panel.tab, group: a.panel.group,
 		hovers: map[int]*gesture.Hover{},
 		kind:   kind, list: widget.List{List: layout.List{Axis: layout.Vertical}}, clicks: map[[2]int]*gesture.Click{},
 		close: button{icon: iconClose, tip: "Close", action: keys.Back}, reset: button{label: "Reset all keys"}, other: button{label: "Settings"},
@@ -419,6 +420,8 @@ func (a *App) settingsRows() []settingsRow {
 		return a.readingRows()
 	case libraryTab:
 		return a.libraryRows()
+	case downloadsTab:
+		return a.downloadRows()
 	}
 	return a.keyRows()
 }

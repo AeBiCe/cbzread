@@ -830,20 +830,16 @@ func (a *App) entryThumb(gtx layout.Context, s *server, f *folder, i int) cellSp
 		}
 		return a.tile(gtx, e.Info.Title, sub)
 	}
-	part, downloading := a.downloadPart(e)
-	if !downloading {
-		part = f.state(i).part(e.Pages)
-	}
 	var img *pix.Image
 	var err error
 	if e.Thumb != "" {
 		img, err = a.cache.Get(pix.Key{Book: e.Thumb, Use: pix.Thumb}, thumbBox(gtx), coverFrom(s, e.Thumb))
 	}
 	if img == nil && (err != nil || e.Thumb == "") {
-		return a.nameplate(gtx, e.Info.Title, sub, part)
+		return a.nameplate(gtx, e.Info.Title, sub, f.state(i).part(e.Pages))
 	}
 	at := a.thumbnail(gtx, img, err, e.Info.Title, sub)
-	drawPart(gtx, at.cover, part)
+	drawPart(gtx, at.cover, f.state(i).part(e.Pages))
 	if a.localCopy(e) != "" {
 		drawDownloaded(gtx, at.cover)
 	}
@@ -908,6 +904,7 @@ func (a *App) layoutFolderDetail(gtx layout.Context, s *server, f *folder) {
 		t.buttons = []*button{&a.markAll}
 	}
 	if a.getAll.label = a.downloadAllLabel(f); f.loaded && a.getAll.label != "" {
+		a.getAll.part = a.downloadsPart(f)
 		t.buttons = append(t.buttons, &a.getAll)
 	}
 	if f.hasFacets() {

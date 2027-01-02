@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,9 @@ func issueFile(chapter int) []byte {
 // saver stands in for the process that makes the files.
 type saver struct {
 	dir           string
-	picks         int
+	picks, asked  int
+	once          Added // what the user picks for a single time
+	where         []int
 	kept, dropped []string
 	err           error
 }
@@ -44,7 +47,12 @@ func (v *saver) host(h Host) Host {
 		v.picks++
 		return Added{Folder: v.dir, Index: 0}, nil
 	}
-	h.NewDownload = func(series, name string) (*NewFile, error) {
+	h.PickOnce = func() (Added, error) {
+		v.asked++
+		return v.once, nil
+	}
+	h.NewDownload = func(where int, series, name string) (*NewFile, error) {
+		v.where = append(v.where, where)
 		if v.err != nil {
 			return nil, v.err
 		}
@@ -173,9 +181,10 @@ func TestStopDownload(t *testing.T) {
 	if got := d.a.downloadStatus(d.top().entries[2]); got != "Waiting to download" || d.a.getAll.label != "Stop downloading (3 left)" {
 		t.Errorf("%q, %q", got, d.a.getAll.label)
 	}
+	d.frame()
 	d.shot("downloading")
-	if part, ok := d.a.downloadPart(d.top().entries[0]); !ok || part < 0.4 || part > 0.6 {
-		t.Errorf("the bar shows %v, %v", part, ok)
+	if one, all := d.a.downloadPart(d.top().entries[0]), d.a.getAll.part; one < 0.4 || one > 0.6 || all < 0.1 || all > 0.25 {
+		t.Errorf("the bars show %v and %v", one, all)
 	}
 	d.press0(key.NameHome, key.NameReturn)
 	for range 50 {
@@ -183,6 +192,9 @@ func TestStopDownload(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	d.shot("downloading-comic")
+	if d.a.get.part < 0.4 || d.a.get.label != "Stop downloading" {
+		t.Errorf("the button shows %v, %q", d.a.get.part, d.a.get.label)
+	}
 	d.press0("Q")
 	d.all()
 	if len(d.a.downloads.queue) != 0 || len(v.kept) != 0 || len(v.dropped) != 1 || d.a.notice.text != "Stopped downloading" {
@@ -284,5 +296,39 @@ func TestDownloadName(t *testing.T) {
 		if got := downloadName(c.series, c.title, c.sent); got != c.want {
 			t.Errorf("%+v: %q", c, got)
 		}
+	}
+}
+
+// The user can choose to be asked every time.
+func TestAskDownloadFolder(t *testing.T) {
+	d, v := openWithDownloads(t, newKavita(t), true)
+	d.press(",")
+	d.choose("Ask where to save each download", 0)
+	d.shot("settings-downloads")
+	if !d.a.askDownloads() {
+		t.Fatal("the switch does nothing")
+	}
+	d.press(key.NameEscape)
+	d.press(key.NameHome, key.NameReturn)
+	d.tap(&d.a.get) // The user changes their mind.
+	if v.asked != 1 || len(v.where) != 0 || len(d.a.downloads.queue) != 0 {
+		t.Errorf("asked %d times, saved to %v", v.asked, v.where)
+	}
+	v.once = Added{Folder: "/usb", Index: 2}
+	d.tap(&d.a.get)
+	if v.asked != 2 || !slices.Equal(v.where, []int{2}) || d.a.lib.Downloads != v.dir {
+		t.Errorf("asked %d times, saved to %v, usually %s", v.asked, v.where, d.a.lib.Downloads)
+	}
+	// A whole series asks once.
+	d.press("Q")
+	v.once = Added{Folder: v.dir}
+	d.all()
+	if v.asked != 3 || !slices.Equal(v.where, []int{2, 0, 0}) || v.picks != 0 {
+		t.Errorf("asked %d times, saved to %v", v.asked, v.where)
+	}
+	d.press(",")
+	d.choose("Ask where to save each download", 0)
+	if d.a.askDownloads() {
+		t.Error("it cannot be turned off")
 	}
 }

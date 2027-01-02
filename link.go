@@ -72,6 +72,7 @@ const (
 	doFiles        = "files"         // the comics in a folder that was added since the reader started
 	doFile         = "file"          // one of them, opened
 	doDownloads    = "downloads"     // let the user pick the folder for downloads
+	doDownloadOnce = "download once" // or one for the next downloads only
 	doNewDownload  = "new download"  // make a file in there, for a comic from a server
 	doKeepDownload = "keep download" // it is complete
 	doDropDownload = "drop download"
@@ -84,7 +85,7 @@ const (
 type request struct {
 	ID     int
 	Do     string
-	Index  int    // of a folder or server in the setup, or a download
+	Index  int    // of a folder or server in the setup, or a download, or where to put that
 	Name   string // of a scheme or a download
 	Series string `json:",omitempty"` // of a download
 	File   []byte `json:",omitempty"` // the path of a comic in the folder
@@ -216,7 +217,7 @@ const (
 // ownWindow reports whether something shows a window, of which there can be only
 // one at a time.
 func ownWindow(do string) bool {
-	return slices.Contains([]string{doOpen, doAddFolder, doAddServer, doEditServer, doSchemeFile, doDownloads}, do)
+	return slices.Contains([]string{doOpen, doAddFolder, doAddServer, doEditServer, doSchemeFile, doDownloads, doDownloadOnce}, do)
 }
 
 // serve answers the reader's requests with do until it ends, and passes on

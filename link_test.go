@@ -392,7 +392,7 @@ func standIn() int {
 			return 104
 		}
 		for i, keep := range []bool{true, false, true} {
-			f, err := l.newDownload("S", "Two")
+			f, err := l.newDownload(0, "S", "Two")
 			if err != nil {
 				return 110 + i
 			}
@@ -405,7 +405,7 @@ func standIn() int {
 				return 130 + i
 			}
 		}
-		if _, err := l.newDownload("S", "unfinished"); err != nil {
+		if _, err := l.newDownload(0, "S", "unfinished"); err != nil {
 			return 113
 		}
 		return 30

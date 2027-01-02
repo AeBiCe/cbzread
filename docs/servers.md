@@ -42,8 +42,10 @@ Pinned tabs have the same row, with what you are reading anywhere on that server
 Comics are streamed, so nothing has to be downloaded to read it. To keep a copy, press
 `d` on a comic, or `D` for a whole series; there are buttons for both on their pages. The
 first time, cbzread asks for a folder, which becomes part of your library. The settings
-can change it, under "Library", or `"downloads": "~/Comics/Downloads"` in the config
-file. A series gets a folder of its own, and the files have the names that the comics
+can change it, under "Downloads", or `"downloads": "~/Comics/Downloads"` in the config
+file. There you can also choose to be asked each time. The window for that has a button
+for the default location; any other folder is for that download only, and does not become
+part of your library. A series gets a folder of its own, and the files have the names that the comics
 have on screen. The same key stops a download.
 
 - A small sign on the cover shows which comics you have. "Show download" goes to the copy,

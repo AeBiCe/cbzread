@@ -38,7 +38,9 @@ leads out of the folder. The next time cbzread starts, the folder is part of the
 like the others. This was added after the review below.
 
 The reader cannot save a download by itself either. It asks the second process for a new
-file, which that makes in the folder that you picked for downloads and passes on open. The
+file, which that makes in the folder that you picked for downloads and passes on open. If
+you pick another one for a single download, the reader can make files there as well until
+you quit. The
 reader says what the comic and its series are called, but the second process turns that
 into the name of a CBZ file and at most one folder. It never replaces a file, and removes
 those that are not complete. So a reader that was taken over can fill the disk with new CBZ

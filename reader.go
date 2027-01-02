@@ -97,6 +97,10 @@ func show(l *link, s setup, store *progress.Store, schemes <-chan theme.Palette)
 			}
 			return ui.Added{Folder: a.Folder, Index: a.Index}, err
 		},
+		PickOnce: func() (ui.Added, error) {
+			a, err := l.ask(request{Do: doDownloadOnce})
+			return ui.Added{Folder: a.Folder, Index: a.Index}, err
+		},
 		NewDownload: l.newDownload,
 		KeepShown:   change(doKeepShown), Restart: change(doRestart),
 		Schemes: func() ([]string, error) {

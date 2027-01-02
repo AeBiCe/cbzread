@@ -28,6 +28,7 @@ the program last until you quit.
 | `folders` | Folders with your comics |
 | `servers` | See [Servers](servers.md) |
 | `downloads` | The folder for comics that you download from a server; part of the library too |
+| `ask_download_folder` | Whether to ask where to save each download; `false` unless set |
 | `theme` | See below |
 | `reading_mode` | `one-page`, `two-pages` or `webtoon` |
 | `fit` | `page` or `width` |

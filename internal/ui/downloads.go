@@ -20,6 +20,7 @@ import (
 	"cbzread/internal/comic"
 	"cbzread/internal/opds"
 	"cbzread/internal/progress"
+	"cbzread/internal/settings"
 )
 
 // NewFile is an empty file for a comic that is being downloaded. Either Keep or Drop
@@ -35,6 +36,7 @@ type job struct {
 	server     *server
 	entry      opds.Entry
 	series     string // the folder to put it in; it may be empty
+	to         Added  // and where that is; the index is for NewDownload
 	ctx        context.Context
 	cancel     context.CancelFunc
 	done, size atomic.Int64 // in bytes; the size is 0 if it is not known
@@ -45,8 +47,10 @@ type downloads struct {
 	queue []*job            // the first one is under way
 	files map[string]string // the fingerprints of local comics, by the IDs of entries
 
-	kept, failed, all int // of those since the queue was empty
-	last              string
+	kept, failed, all int    // of those since the queue was empty
+	last              string // the path of the last one
+	folder            string // where that was saved
+	shown             bool   // it is in the library
 }
 
 // maxDownloaded limits how many downloads are remembered.
@@ -70,28 +74,32 @@ func (a *App) downloadFolder() string {
 
 // pickDownloads lets the user pick that folder, and then calls done.
 func (a *App) pickDownloads(done func()) {
-	if a.choosing || a.host.PickDownloads == nil {
+	a.pickFolder(a.host.PickDownloads, func(c Added) {
+		a.lib.Downloads = c.Folder
+		if c.Index >= 0 {
+			a.addRoot(c)
+			a.look(c.Folder)
+		}
+		done()
+	})
+}
+
+// pickFolder opens a window to pick a folder, and calls done if the user did.
+func (a *App) pickFolder(pick func() (Added, error), done func(Added)) {
+	if a.choosing || pick == nil {
 		return
 	}
 	a.choosing = true
 	a.async(func() func() {
-		c, err := a.host.PickDownloads()
+		c, err := pick()
 		return func() {
 			a.choosing = false
 			if err != nil {
 				log.Print(err)
 				a.notify(sentence(err.Error()))
-				return
+			} else if c.Folder != "" {
+				done(c)
 			}
-			if c.Folder == "" {
-				return
-			}
-			a.lib.Downloads = c.Folder
-			if c.Index >= 0 {
-				a.addRoot(c)
-				a.look(c.Folder)
-			}
-			done()
 		}
 	})
 	a.host.Invalidate()
@@ -107,17 +115,33 @@ func (a *App) download(s *server, series string, es ...opds.Entry) {
 	if len(es) == 0 {
 		return
 	}
-	if a.downloadFolder() == "" {
-		a.pickDownloads(func() { a.download(s, series, es...) })
+	if a.askDownloads() && a.host.PickOnce != nil {
+		a.pickFolder(a.host.PickOnce, func(c Added) { a.queueDownloads(s, series, c, es) })
 		return
 	}
+	if a.downloadFolder() == "" {
+		// The first one that the user picks is for the next times as well.
+		a.pickDownloads(func() { a.queueDownloads(s, series, Added{Folder: a.downloadFolder()}, es) })
+		return
+	}
+	a.queueDownloads(s, series, Added{Folder: a.downloadFolder()}, es)
+}
+
+func (a *App) askDownloads() bool { return a.prefs.AskDownloads != nil && *a.prefs.AskDownloads }
+
+func (a *App) setAskDownloads(on bool) {
+	a.choose(func(s *settings.Settings) { s.AskDownloads = &on })
+}
+
+// queueDownloads puts them in the queue, to be saved in the given folder.
+func (a *App) queueDownloads(s *server, series string, to Added, es []opds.Entry) {
 	d := &a.downloads
 	idle := len(d.queue) == 0
 	if idle {
 		d.kept, d.failed, d.all = 0, 0, 0
 	}
 	for _, e := range es {
-		j := &job{server: s, entry: e, series: series}
+		j := &job{server: s, entry: e, series: series, to: to}
 		j.ctx, j.cancel = context.WithCancel(a.ctx)
 		j.size.Store(e.File.Size)
 		d.queue = append(d.queue, j)
@@ -182,7 +206,7 @@ func (a *App) nextDownload() {
 			switch {
 			case err == nil:
 				a.downloaded(j, id, pages, path)
-				if shown {
+				if a.downloads.shown = shown; shown {
 					a.foundOne(local)
 				}
 			case stopped:
@@ -217,7 +241,7 @@ func (a *App) fetchFile(j *job) (id string, pages int, path string, err error) {
 	shown := time.Time{}
 	err = j.server.client.Download(j.ctx, j.entry, func(name string, size int64) (io.Writer, error) {
 		j.size.Store(size)
-		if to, err = a.host.NewDownload(j.series, downloadName(j.series, j.entry.Info.Title, name)); err != nil {
+		if to, err = a.host.NewDownload(j.to.Index, j.series, downloadName(j.series, j.entry.Info.Title, name)); err != nil {
 			return nil, err
 		}
 		return to, nil
@@ -255,7 +279,7 @@ func (a *App) fetchFile(j *job) (id string, pages int, path string, err error) {
 // downloaded remembers which local comic it is, and how far the user was.
 func (a *App) downloaded(j *job, id string, pages int, path string) {
 	a.downloads.kept++
-	a.downloads.last = path
+	a.downloads.last, a.downloads.folder = path, j.to.Folder
 	comicID := j.entry.ID()
 	a.localCopy(j.entry) // This reads the others.
 	a.downloads.files[comicID] = id
@@ -311,14 +335,14 @@ func (a *App) downloadsDone() {
 		a.offer(text, "Details", a.showProblems)
 	case d.kept < d.all:
 		if text = "Stopped downloading"; d.kept > 0 {
-			text += fmt.Sprintf(". %d of %d are in %s", d.kept, d.all, a.downloadFolder())
+			text += fmt.Sprintf(". %d of %d are in %s", d.kept, d.all, d.folder)
 		}
 		a.notify(text)
-	case d.kept == 1:
+	case d.kept == 1 && d.shown:
 		path := d.last
 		a.offer(text, "Show", func() { a.showLocal(func(e comic.Entry) bool { return e.Path == path }) })
 	default:
-		a.notify(text + " to " + a.downloadFolder())
+		a.notify(text + " to " + d.folder)
 	}
 }
 
@@ -352,7 +376,7 @@ func (a *App) showLocal(is func(comic.Entry) bool) {
 		}
 		return
 	}
-	a.notify("It is in " + a.downloadFolder() + ", which this window does not show")
+	a.notify("This window does not show the folder that it is in")
 }
 
 // percent is how much of a download is done, in words.
@@ -367,18 +391,34 @@ func (j *job) percent() string {
 	return fmt.Sprintf("%d%%", done*100/size)
 }
 
-// downloadPart is how much of a comic has been downloaded, for drawPart. It reports
-// false if it is not being downloaded now.
-func (a *App) downloadPart(e opds.Entry) (float32, bool) {
+// downloadPart is how much of a comic has been downloaded, for its button. It is 0 if it
+// is not being downloaded.
+func (a *App) downloadPart(e opds.Entry) float32 {
 	j := a.jobOf(e)
-	if j == nil || j != a.downloads.queue[0] {
-		return 0, false
+	if j == nil {
+		return 0
 	}
-	part := float32(0)
+	return max(j.part(), leastPart)
+}
+
+// downloadsPart is the same for all that are being downloaded, if some of them are in
+// the folder.
+func (a *App) downloadsPart(f *folder) float32 {
+	d := &a.downloads
+	if !slices.ContainsFunc(f.entries, func(e opds.Entry) bool { return a.jobOf(e) != nil }) {
+		return 0
+	}
+	return max((float32(d.kept+d.failed)+d.queue[0].part())/float32(max(d.all, 1)), leastPart)
+}
+
+// leastPart shows the bar before there is anything to show in it.
+const leastPart = 0.001
+
+func (j *job) part() float32 {
 	if size := j.size.Load(); size > 0 {
-		part = float32(j.done.Load()) / float32(size)
+		return min(float32(j.done.Load())/float32(size), 1)
 	}
-	return min(max(part, 0.001), 0.999), true // There is a bar from start to end.
+	return 0
 }
 
 // downloadStatus says what is happening with a comic, or nothing.
@@ -605,19 +645,22 @@ func (a *App) useFacet(s *server, f *folder, l opds.Link) {
 	a.reload(s, f)
 }
 
-// downloadRow is the setting for where downloads go.
-func (a *App) downloadRow() settingsRow {
-	row := settingsRow{title: "Downloads from servers", note: a.downloadFolder()}
+// downloadRows are the settings for downloads.
+func (a *App) downloadRows() []settingsRow {
+	folder := settingsRow{title: "Default location", note: a.downloadFolder()}
 	switch {
 	case a.lib.FixedDownloads:
-		row.note += "\n" + setNote(true, "")
-	case row.note == "":
-		row.note = "You are asked for a folder the first time"
-		row.chips = []chip{{label: "Choose…", do: func() { a.pickDownloads(func() {}) }}}
+		folder.note += "\nIn config.json, so it can only be changed there"
+	case folder.note == "":
+		folder.note = "Not chosen yet. The folder that you choose becomes part of your library"
+		folder.chips = []chip{{label: "Choose…", do: func() { a.pickDownloads(func() {}) }}}
 	default:
-		row.chips = []chip{{label: "Change…", do: func() { a.pickDownloads(func() {}) }}}
+		folder.chips = []chip{{label: "Change…", do: func() { a.pickDownloads(func() {}) }}}
 	}
-	return row
+	return []settingsRow{
+		folder,
+		onOff("Ask where to save each download", setNote(a.prefs.config.AskDownloads != nil, "Otherwise they go to the default location"), a.askDownloads(), a.setAskDownloads),
+	}
 }
 
 // downloadSelected is for the key.

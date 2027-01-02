@@ -138,6 +138,8 @@ func TestSettingsTabs(t *testing.T) {
 	tab("Tab", libraryTab)
 	d.shot("settings-library")
 	d.press(key.NameTab)
+	tab("Tab", downloadsTab)
+	d.press(key.NameTab)
 	tab("Tab", keysTab)
 	d.shot("settings-keys-tab")
 	d.press(key.NameRightArrow, key.NameRightArrow, key.NameRightArrow, key.NameReturn)
@@ -371,12 +373,16 @@ func TestPicker(t *testing.T) {
 
 	start()
 	p.kind = PickDownloads
+	p.SetUsual(filepath.Join(comics, "Saga"))
 	d.settlePicker(p)
 	d.shot("picker-downloads")
 	if p.open.label != "Download to this folder" {
 		t.Errorf("the button says %q", p.open.label)
 	}
-	p.kind = PickAny
+	d.click(450, 575)
+	d.settlePicker(p)
+	want("the default location", filepath.Join(comics, "Saga"))
+	start()
 	press("/")
 	p.filter.SetText("~/elsewhere")
 	press(key.NameReturn)

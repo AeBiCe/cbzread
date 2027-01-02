@@ -28,6 +28,8 @@ type Settings struct {
 	BlurThumbnails *bool `json:"blur_thumbnails,omitempty"`
 	// SharpOnHover shows a blurred thumbnail sharp under the mouse pointer.
 	SharpOnHover *bool `json:"sharp_on_hover,omitempty"`
+	// AskDownloads lets the user pick a folder for each download.
+	AskDownloads *bool `json:"ask_download_folder,omitempty"`
 	// Theme is "default", "light", "tinty", the name of one of tinty's schemes,
 	// or the path of a scheme.
 	Theme string `json:"theme,omitempty"`
@@ -110,6 +112,7 @@ func (s Settings) Over(below Settings) Settings {
 		StartTab:       cmp.Or(s.StartTab, below.StartTab),
 		BlurThumbnails: cmp.Or(s.BlurThumbnails, below.BlurThumbnails),
 		SharpOnHover:   cmp.Or(s.SharpOnHover, below.SharpOnHover),
+		AskDownloads:   cmp.Or(s.AskDownloads, below.AskDownloads),
 		Theme:          cmp.Or(s.Theme, below.Theme),
 		RoundedCorners: cmp.Or(s.RoundedCorners, below.RoundedCorners),
 		HiddenTabs:     hidden,

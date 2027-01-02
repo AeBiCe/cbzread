@@ -67,10 +67,12 @@ type Host struct {
 	ForgetFolder, KeepFolder                        func(i int) (bool, error)
 	AddServer, EditServer, ForgetServer, KeepServer func(i int) (bool, error)
 	// PickDownloads lets the user pick the folder for comics from servers. Its index is -1
-	// if it is in one of the library's folders already. NewDownload makes a file there.
+	// if it is in one of the library's folders already. PickOnce is for the next downloads
+	// only. NewDownload makes a file there, where being the index from PickOnce, or 0.
 	// They may be nil.
 	PickDownloads func() (Added, error)
-	NewDownload   func(series, name string) (*NewFile, error)
+	PickOnce      func() (Added, error)
+	NewDownload   func(where int, series, name string) (*NewFile, error)
 	KeepShown     func(i int) (bool, error) // add the folder on screen
 	Restart       func(i int) (bool, error) // once this window is closed
 	// Schemes are the names of the color schemes that there are, Scheme gets one,

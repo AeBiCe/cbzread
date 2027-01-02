@@ -40,6 +40,7 @@ func runPicker() {
 			}
 			w.Perform(system.ActionClose)
 		})
+		p.SetUsual(s.Downloads)
 		p.Configure(s.Settings, store.View(), ui.Schemes{Tinty: s.Tinty, Config: s.Scheme})
 		var ops op.Ops
 		for {

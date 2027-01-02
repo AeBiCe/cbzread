@@ -73,6 +73,8 @@ type Picker struct {
 	up       button
 	open     button
 	cancel   button
+	usual    button // goes for usualDir, if there is one
+	usualDir string
 	finished bool
 	scale    float32 // of the text
 
@@ -98,7 +100,7 @@ func NewPicker(kind PickKind, start string, folders []string, invalidate func(),
 	p := &Picker{
 		scale: 1,
 		kind:  kind, th: th, in: keyInput{keys: keys.NewMap()}, invalidate: invalidate, done: done, filter: newSearch(),
-		up: button{label: "Up"}, open: button{primary: true, small: true}, cancel: button{label: "Cancel"},
+		up: button{label: "Up"}, open: button{primary: true, small: true}, cancel: button{label: "Cancel"}, usual: button{label: "Use default location"},
 	}
 	darkColors.use(th)
 	home, _ := os.UserHomeDir()
@@ -121,6 +123,9 @@ func NewPicker(kind PickKind, start string, folders []string, invalidate func(),
 	p.show(filepath.Clean(start))
 	return p
 }
+
+// SetUsual offers a folder with a button of its own, unless it is empty.
+func (p *Picker) SetUsual(dir string) { p.usualDir, p.usual.tip = dir, dir }
 
 // Configure sets the keys and the theme. It must be called before Layout.
 func (p *Picker) Configure(config settings.Settings, stored progress.View, schemes Schemes) {
@@ -375,6 +380,10 @@ func (p *Picker) Layout(gtx layout.Context) {
 		last = layout.Rigid(layout.Spacer{}.Layout)
 		p.open.clicked = false
 	}
+	usual := layout.Rigid(layout.Spacer{}.Layout)
+	if p.usualDir != "" {
+		usual = row(&p.usual)
+	}
 	opened := -1
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		bar(true, first...),
@@ -431,13 +440,15 @@ func (p *Picker) Layout(gtx layout.Context) {
 			l := material.Label(p.th, 12, hint)
 			l.Color = colDim
 			return l.Layout(gtx)
-		}), row(&p.cancel), last),
+		}), row(&p.cancel), usual, last),
 	)
 	switch {
 	case p.up.clicked:
 		p.goUp()
 	case p.cancel.clicked:
 		p.finish("")
+	case p.usual.clicked:
+		p.finish(p.usualDir)
 	case p.open.clicked:
 		p.finish(p.dir)
 	case opened >= 0:
