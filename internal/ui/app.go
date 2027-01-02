@@ -611,8 +611,8 @@ type openBook struct {
 	// preview shows a cover until the first page has loaded. It may be nil.
 	preview func(box image.Point) *pix.Image
 
-	ctx     context.Context       // until it is closed
-	bubbles map[int][]bubbles.Box // by page, as far as they are known
+	ctx     context.Context            // until it is closed
+	bubbles map[pagePart][]bubbles.Box // as far as they are known
 
 	mu    sync.Mutex
 	sizes []image.Point
@@ -620,7 +620,7 @@ type openBook struct {
 
 func newOpenBook(ctx context.Context, f comic.Book, save func(int) error, invalidate func()) *openBook {
 	ctx, cancel := context.WithCancel(ctx)
-	b := &openBook{Book: f, ctx: ctx, cancel: cancel, save: save, sizes: make([]image.Point, f.PageCount()), bubbles: map[int][]bubbles.Box{}}
+	b := &openBook{Book: f, ctx: ctx, cancel: cancel, save: save, sizes: make([]image.Point, f.PageCount()), bubbles: map[pagePart][]bubbles.Box{}}
 	local, ok := f.(*comic.File)
 	if !ok {
 		return b // It would mean fetching every page.

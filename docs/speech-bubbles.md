@@ -8,7 +8,8 @@ and enlarges them one at a time.
 
 `z` goes to the next bubble and `Z` to the previous one. After the first, the
 arrow keys and `Space` do the same, until `Escape`. Clicking on a bubble enlarges
-it too. It does not work in webtoon mode. The order comes from the borders of the
+it too. In webtoon mode it scrolls to the next bubble; if that is far away, it first
+scrolls by a screen, so that you do not miss what is in between. The order comes from the borders of the
 panels, and can be wrong in unusual layouts.
 
 Manga whose `ComicInfo.xml` has `<Manga>YesAndRightToLeft</Manga>` is read from

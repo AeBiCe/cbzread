@@ -93,7 +93,7 @@ func (a *App) setFit(f fit) {
 func (a *App) setBubbleOrder(order string) {
 	if a.book != nil {
 		// A search that is still running adds to the old map.
-		a.book.bubbles = map[int][]bubbles.Box{}
+		a.book.bubbles = map[pagePart][]bubbles.Box{}
 		a.reader.guide.stop()
 	}
 	a.choose(func(s *settings.Settings) { s.BubbleOrder = order })

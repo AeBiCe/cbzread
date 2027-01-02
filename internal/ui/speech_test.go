@@ -107,6 +107,143 @@ func TestBubbleOrder(t *testing.T) {
 	}
 }
 
+func TestParts(t *testing.T) {
+	for _, h := range []int{100, 1600, 1601, 2000, 2001, 7777, 20000} {
+		size, at := image.Pt(800, h), 0
+		for i := range parts(size) {
+			from, to, first, last := pagePart{0, i}.rows(size)
+			if first != at || last <= first || from > first || to < last || to-from > 1200 {
+				t.Errorf("height %d, part %d: %d-%d for %d-%d", h, i, from, to, first, last)
+			}
+			at = last
+		}
+		if (h > 1600) != (at == h) {
+			t.Errorf("height %d: up to %d", h, at)
+		}
+	}
+}
+
+// TestBubblesInStrip goes through a whole comic in webtoon mode. Every bubble has
+// to come up once, in order and in the window, and nothing may be skipped.
+func TestBubblesInStrip(t *testing.T) {
+	for name, size := range map[string]image.Point{"pages": {600, 900}, "high": {300, 4000}} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "b.cbz")
+			makeComic(t, p, "", 3, size)
+			d := newDriver(t, p)
+			d.settle()
+			d.a.find = func(_ context.Context, img *image.RGBA, _ bool) ([]bubbles.Box, error) {
+				if h := img.Rect.Dy(); h > 2*img.Rect.Dx() {
+					t.Errorf("looks at %v at once", img.Rect)
+				}
+				return []bubbles.Box{{X0: 0.1, Y0: 0.3, X1: 0.3, Y1: 0.35}, {X0: 0.6, Y0: 0.5, X1: 0.9, Y1: 0.55}}, nil
+			}
+			d.press("3", key.NameHome)
+			d.a.setBookFit(fitWidth)
+			d.settle()
+			r := &d.a.reader
+			g := &r.guide
+			// depth is how far down in the comic the top of the window is.
+			depth := func() int {
+				y := r.strip.Position.Offset
+				for i := range r.strip.Position.First {
+					y += d.a.pageIn(i, r.fit, d.size, r.zoom).Y
+				}
+				return y
+			}
+			type place struct {
+				p pagePart
+				i int
+			}
+			var seen []place
+			before := depth()
+			for n := 0; !r.card; n++ {
+				if n > 200 {
+					t.Fatal("no end")
+				}
+				d.a.stepBubble(1)
+				d.later()
+				if now := depth(); now < before || now > before+d.size.Y {
+					t.Fatalf("from %d to %d", before, now)
+				} else {
+					before = now
+				}
+				if r.card || !g.open() {
+					continue
+				}
+				if !g.rect.In(image.Rectangle{Max: d.size}) {
+					t.Errorf("out of the window: %v", g.rect)
+				}
+				seen = append(seen, place{g.part, g.at})
+				if len(seen) == 2 {
+					d.shot("strip-bubble-" + name)
+				}
+			}
+			want := 0
+			for i := range 3 {
+				want += 2 * max(1, parts(size))
+				if size.Y > 2*size.X {
+					for k := range parts(size) {
+						want += len(d.a.book.bubbles[pagePart{i, k}]) - 2
+					}
+				}
+			}
+			if len(seen) != want {
+				t.Errorf("%d bubbles, want %d: %v", len(seen), want, seen)
+			}
+			for i := 1; i < len(seen); i++ {
+				a, b := seen[i-1], seen[i]
+				if b.p.page < a.p.page || b.p.page == a.p.page && (b.p.n < a.p.n || b.p.n == a.p.n && b.i <= a.i) {
+					t.Errorf("%v after %v", b, a)
+				}
+			}
+
+			// The same way back, and then out.
+			d.a.stepBubble(1) // The end card may still be open.
+			back, top := 0, 0
+			for top < 3 && back < 200 {
+				d.a.stepBubble(-1)
+				d.later()
+				if g.open() {
+					back++
+				}
+				if depth() == 0 && !g.open() {
+					top++
+				}
+			}
+			if back < want-1 || back > want {
+				t.Errorf("%d bubbles on the way back", back)
+			}
+			d.a.stepBubble(1)
+			d.later()
+			if !g.open() || g.at != 0 || g.part.page != 0 || g.part.n > 0 {
+				t.Fatalf("at the start: %v %d", g.part, g.at)
+			}
+			c := g.rect.Min.Add(g.rect.Max).Div(2)
+			at := g.at
+			d.click(float32(c.X), float32(c.Y))
+			d.later()
+			if g.at == at && g.away == 0 {
+				t.Error("a click does not go to the next")
+			}
+			d.wheel(200)
+			d.later()
+			if g.open() {
+				t.Error("still open after scrolling")
+			}
+			d.a.stepBubble(1)
+			d.later()
+			if !g.on {
+				t.Error("off after scrolling")
+			}
+			d.press(key.NameEscape)
+			if g.on || d.a.view != viewReader {
+				t.Error("Escape does not end it")
+			}
+		})
+	}
+}
+
 // later lets a bubble finish growing.
 func (d *driver) later() {
 	d.settle()

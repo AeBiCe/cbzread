@@ -127,6 +127,7 @@ func (r *reader) jump(page int) {
 	r.page, r.wheel, r.card = page, 0, false
 	r.stop()
 	r.strip.Position = layout.Position{First: page, BeforeEnd: true}
+	r.guide.lose()
 	if r.mode == webtoon {
 		return // Keep the column that the reader has chosen.
 	}
@@ -437,7 +438,7 @@ func (a *App) layoutPage(gtx layout.Context) {
 	case last == first:
 		area := r.place(pix.Fit(img.Size, full), view)
 		drawImage(gtx, img, area)
-		r.guide.areas = append(r.guide.areas, pageArea{first, area})
+		r.guide.areas = append(r.guide.areas, pageArea{pagePart{first, whole}, area})
 	default:
 		// Both get the same height.
 		shape := func(i int, img, other *pix.Image) float64 {
@@ -456,7 +457,7 @@ func (a *App) layoutPage(gtx layout.Context) {
 		right.Min.X = left.Max.X
 		a.halfPage(gtx, img, err, first, left)
 		a.halfPage(gtx, img2, err2, last, right)
-		r.guide.areas = append(r.guide.areas, pageArea{first, left}, pageArea{last, right})
+		r.guide.areas = append(r.guide.areas, pageArea{pagePart{first, whole}, left}, pageArea{pagePart{last, whole}, right})
 	}
 	for _, i := range []int{last + 1, last + 2, first - 1, first - 2} {
 		if i >= 0 && i < b.PageCount() && (r.mode == twoPages || i != first-2) {
@@ -558,6 +559,7 @@ func (a *App) layoutStrip(gtx layout.Context) {
 			msg := fmt.Sprintf("Loading page %d", i+1)
 			if err != nil {
 				msg = fmt.Sprintf("Cannot show page %d: %v", i+1, err)
+				b.bubbles[pagePart{i, whole}] = nil // Do not wait for those.
 			}
 			a.textIn(gtx, area.Inset(gtx.Dp(16)), msg, 14, colDim, 4)
 		}
@@ -573,6 +575,13 @@ func (a *App) layoutStrip(gtx layout.Context) {
 		r.page = i
 		r.at = (float32(i) + min(max(float32(view.Y/2-y)/float32(h), 0), 1)) / float32(b.PageCount())
 		y += h
+	}
+	y = -pos.Offset
+	for i := pos.First; i < b.PageCount() && y < view.Y; i++ {
+		size := size(i)
+		area := image.Rectangle{Max: size}.Add(image.Pt((view.X-size.X)/2+r.pan.Round().X, y))
+		r.guide.areas = append(r.guide.areas, a.partsIn(i, area, view.Y)...)
+		y += size.Y
 	}
 	if pos.First+pos.Count == b.PageCount() && pos.OffsetLast >= 0 {
 		r.page, r.at = b.PageCount()-1, 1
@@ -660,6 +669,7 @@ func (a *App) scrollY(d float32) {
 		a.turn(sign(d), true)
 		return
 	}
+	r.loseBubble()
 	r.glideY.add(d)
 	r.showBar = false
 }
@@ -831,6 +841,7 @@ func (a *App) readerPointer(gtx layout.Context) {
 			}
 			if r.dragging {
 				d := r.last.Sub(e.Position).Round()
+				r.loseBubble()
 				r.move(d.X, d.Y)
 				r.last = r.last.Sub(layout.FPt(d))
 			}
@@ -922,6 +933,7 @@ func (a *App) wheel(gtx layout.Context, e pointer.Event) {
 		return
 	}
 	if (r.mode == webtoon && !(e.Scroll.Y > 0 && a.atEnd())) || (r.mode != webtoon && !atEdge(r.pan.Y, r.room.Y, e.Scroll.Y)) {
+		r.loseBubble()
 		a.scrollWheel(gtx, &r.glideY, e.Scroll.Y, func(n int) { r.move(0, n) })
 		// Stop at the edge for a moment before turning the page.
 		r.wheel, r.hold = 0, gtx.Now.Add(300*time.Millisecond)
